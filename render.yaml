@@ -1,49 +1,30 @@
 services:
-  # 1. Private Docker EDA & Isolated Code Execution Worker (NOT publicly reachable)
-  - type: pserv
-    name: siliconlab-eda-worker
-    runtime: docker
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
-    plan: standard # 2 GB RAM recommended for OpenROAD / Yosys RTL-to-GDSII flows
-    envVars:
-      - key: EDA_BACKEND_TOKEN
-        generateValue: true
-      - key: SILICONLAB_PDK_DIR
-        value: /OpenROAD-flow-scripts/flow/platforms/nangate45
-      - key: EDA_MAX_CONCURRENCY
-        value: "4"
-      - key: EDA_RATE_LIMIT
-        value: "30"
-      - key: ALLOW_PUBLIC_SHELL
-        value: "false"
-
-  # 2. Public SiliconLab Next.js Web Application
+  # 100% Free Hosting on Render (Zero Credit Card Required)
+  # Supabase Free handles Authentication, PostgreSQL, and Private Chip Storage.
+  # Optional local Docker worker connects via authenticated Cloudflare Tunnel when PC is online.
   - type: web
     name: siliconlab-web
     runtime: node
-    plan: starter # Persistent Disk + zero sleep
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
-    disk:
-      name: siliconlab-sqlite-data
-      mountPath: /var/data
-      sizeGB: 2
     envVars:
       - key: NODE_ENV
         value: production
-      - key: SILICONLAB_DATA_DIR
-        value: /var/data
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
       - key: SILICONLAB_AUTH_SECRET
         generateValue: true
+      - key: EDA_REQUIRE_AUTH
+        value: "true"
+      - key: EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS
+        value: "false"
+      - key: EDA_ALLOWED_EMAILS
+        sync: false
       - key: EDA_BACKEND_URL
-        fromService:
-          type: pserv
-          name: siliconlab-eda-worker
-          property: hostport
+        sync: false
       - key: EDA_BACKEND_TOKEN
-        fromService:
-          type: pserv
-          name: siliconlab-eda-worker
-          envVarKey: EDA_BACKEND_TOKEN
+        sync: false

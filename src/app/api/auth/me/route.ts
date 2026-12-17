@@ -1,15 +1,30 @@
 import { NextResponse } from "next/server";
-import { getCurrentSession, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { getActiveIdentity, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { createServerSupabaseClient, probeSupabaseCapability } from "@/lib/supabase/server";
 
 export async function GET() {
-  const session = await getCurrentSession();
-  if (!session) return NextResponse.json({ user: null });
+  const identity = await getActiveIdentity();
+  const supabaseStatus = await probeSupabaseCapability();
+  if (!identity) {
+    return NextResponse.json({ user: null, backend: null, supabaseStatus });
+  }
   return NextResponse.json({
-    user: { id: session.userId, email: session.email, name: session.name, role: session.role },
+    user: identity.user,
+    backend: identity.backend,
+    supabaseStatus,
   });
 }
 
 export async function DELETE() {
+  try {
+    const supabase = await createServerSupabaseClient();
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+  } catch {
+    // ignore signOut failure if unreachable
+  }
+
   const res = NextResponse.json({ ok: true });
   res.cookies.set(SESSION_COOKIE_NAME, "", { httpOnly: true, path: "/", maxAge: 0 });
   return res;

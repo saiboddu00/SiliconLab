@@ -206,6 +206,15 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await expect(pageBob.getByText("counter_4bit")).toHaveCount(0);
     await ctxBob.close();
 
+    // Verify EDA Worker Online indicator pill & mobile responsiveness without horizontal overflow
+    await expect(page.getByText(/EDA: Online|EDA: Offline/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+
     // Assert zero uncaught runtime/console errors on primary routes
     expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
     expect(consoleErrors, `Console errors: ${consoleErrors.join("; ")}`).toEqual([]);

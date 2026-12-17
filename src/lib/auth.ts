@@ -94,3 +94,71 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
   const token = store.get(SESSION_COOKIE_NAME)?.value;
   return verifySessionToken(token);
 }
+
+export interface ActiveIdentity {
+  backend: "supabase" | "sqlite";
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    role: "student" | "admin";
+  };
+  supabase: Awaited<ReturnType<typeof import("@/lib/supabase/server").createServerSupabaseClient>> | null;
+}
+
+export async function getActiveIdentity(): Promise<ActiveIdentity | null> {
+  // 1. Check Supabase SSR authenticated user first when configured
+  try {
+    const { isSupabaseConfigured } = await import("@/lib/supabase/config");
+    if (isSupabaseConfigured()) {
+      const { createServerSupabaseClient } = await import("@/lib/supabase/server");
+      const supabase = await createServerSupabaseClient();
+      if (supabase) {
+        const { data } = await supabase.auth.getUser();
+        if (data?.user) {
+          let role: "student" | "admin" = "student";
+          let name =
+            (typeof data.user.user_metadata?.name === "string" && data.user.user_metadata.name.trim()) ||
+            (data.user.email ? data.user.email.split("@")[0] : "Learner");
+          try {
+            const { data: profile } = await supabase
+              .from("profiles")
+              .select("name, role")
+              .eq("id", data.user.id)
+              .maybeSingle();
+            if (profile?.name) name = profile.name;
+            if (profile?.role === "admin") role = "admin";
+          } catch {
+            // profiles table may not be initialized yet
+          }
+          return {
+            backend: "supabase",
+            user: {
+              id: data.user.id,
+              email: data.user.email || "",
+              name,
+              role,
+            },
+            supabase,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall back to SQLite cookie session check
+  }
+
+  // 2. Fall back to local SQLite signed session cookie
+  const session = await getCurrentSession();
+  if (!session) return null;
+  return {
+    backend: "sqlite",
+    user: {
+      id: session.userId,
+      email: session.email,
+      name: session.name,
+      role: session.role,
+    },
+    supabase: null,
+  };
+}

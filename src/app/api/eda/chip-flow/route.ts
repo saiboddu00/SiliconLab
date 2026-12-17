@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { NextRequest, NextResponse } from "next/server";
-import { getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
 import {
   analyzeNetlistTiming,
   buildEducationalPhysicalLayout,
@@ -27,8 +27,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // If external OpenROAD/OpenSTA backend is configured and healthy for full chip flow, prefer it
-  const backendUrl = getEdaBackendUrl();
+  // If external OpenROAD/OpenSTA backend is configured and caller is authorized for remote execution
+  const authz = await authorizeEdaExecution("verilog");
+  const backendUrl = authz.allowed ? getEdaBackendUrl() : null;
   if (backendUrl && stage === "chip") {
     try {
       const hRes = await fetch(`${backendUrl}/health`, { signal: AbortSignal.timeout(2500) });

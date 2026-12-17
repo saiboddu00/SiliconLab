@@ -38,53 +38,45 @@ npm.cmd run start -- -p 3002
 ```
 Open `http://localhost:3002` (or default `http://localhost:3000` if port `3000` is available).
 
-## Render Cloud Deployment (`render.yaml`)
+## 100% Free Hosting (`render.yaml` + Supabase Free + Local Docker Tunnel)
 
-`render.yaml` configures a production Blueprint with zero Docker setup required by end users:
-1. **`siliconlab-eda-worker` (`type: pserv`, Docker runtime)**: Private FastAPI worker built from `backend/Dockerfile` (`openroad/orfs:latest` + Icarus Verilog, Verilator, GHDL, KLayout, Tcl, GCC/G++), protected by auto-generated `EDA_BACKEND_TOKEN`, concurrency limiting (`EDA_MAX_CONCURRENCY=4`), rate limiting (`EDA_RATE_LIMIT=30/min`), and non-root execution (`siliconworker`).
-2. **`siliconlab-web` (`type: web`, Node runtime)**: Public Next.js application with `/api/health` health checks, `SILICONLAB_AUTH_SECRET`, private internal service discovery (`EDA_BACKEND_URL` via `hostport`), and a persistent SQLite disk mounted at `/var/data` (`SILICONLAB_DATA_DIR=/var/data`).
+`render.yaml` deploys **SiliconLab completely free (\$0/month, no credit card required)**:
+1. **`siliconlab-web` (`type: web`, `plan: free`)**: Public Next.js application on Render Free. Friends access all lessons, calculators, interactive labs, saved projects, and downloaded chip designs from any device without installing Docker.
+2. **Supabase Free**: Handles permanent Authentication (`@supabase/ssr`), PostgreSQL tables with strict Row-Level Security (`profiles`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`), and private Storage (`chip-artifacts`) for generated `.gds` files.
+3. **Optional Local Docker Worker (Cloudflare Tunnel)**: When your PC is online, open a private authenticated tunnel so authorized users can run real Yosys, OpenSTA, OpenROAD, KLayout, Icarus Verilog, Verilator, and GHDL jobs. When your PC is offline, the website clearly shows `EDA: Offline` and keeps all learning, calculators, login, and saved Supabase data active.
 
-### Step-by-Step Render Deployment
-1. Push this repository to GitHub (`https://github.com/saiboddu00/SiliconLab.git`).
-2. Sign in to [Render](https://dashboard.render.com) → **New +** → **Blueprint**.
-3. Connect the `saiboddu00/SiliconLab` GitHub repository (`main` branch). Render automatically detects `render.yaml`.
-4. Review the two services (`siliconlab-web` + `siliconlab-eda-worker`) and click **Apply** when ready to deploy.
-5. Wait for the first Docker build + Next.js build to complete, then open your `.onrender.com` URL and verify `/api/health` returns `{"status":"ok","db":true,"edaConfigured":true}`.
+### Step 1: Initialize Supabase Free (One-Time Manual SQL Setup)
+1. Open your Supabase Dashboard → **SQL Editor** → **New Query**.
+2. Paste the entire contents of [supabase/schema.sql](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/supabase/schema.sql) and click **Run**.
+3. Under **Authentication → Providers → Email**, optionally toggle **Confirm email** OFF if you want instant registration without clicking email confirmation links (keep ON for production email verification).
 
-### Required Environment Variables (Auto-wired via `render.yaml`)
-- `EDA_BACKEND_URL`: Private internal host:port of `siliconlab-eda-worker` (or `https://<worker-url>`).
-- `EDA_BACKEND_TOKEN`: Auto-generated shared secret authenticating `siliconlab-web` → `siliconlab-eda-worker`.
-- `SILICONLAB_AUTH_SECRET`: Auto-generated HMAC key for session cookies.
-- `SILICONLAB_DATA_DIR`: `/var/data` (Render Persistent Disk mount path for SQLite).
-- `EDA_MAX_CONCURRENCY` / `EDA_RATE_LIMIT`: Execution concurrency (`4`) and per-IP rate limit (`30`/min).
+### Step 2: Deploy Free on Render
+1. Push this repository to GitHub (`https://github.com/saiboddu00/SiliconLab.git`, branch `main`).
+2. Sign in to [Render](https://dashboard.render.com) → **New +** → **Blueprint** → select `saiboddu00/SiliconLab` (`plan: free`, no credit card needed).
+3. Enter these environment variables in Render Dashboard:
+   - `NEXT_PUBLIC_SUPABASE_URL` = `https://jmkhelvqsxefgdmyihcx.supabase.co`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = *(your Supabase publishable key)*
+   - `EDA_REQUIRE_AUTH` = `true` *(blocks unauthenticated public access to remote Docker tools)*
+   - `EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS` = `false` *(blocks remote `bash`/`python`/`c`/`cpp`; browser Pyodide still runs Python)*
+   - `EDA_ALLOWED_EMAILS` = *(optional comma-separated list of authorized user emails)*
+   - `EDA_BACKEND_URL` / `EDA_BACKEND_TOKEN` = *(optional, add when connecting your PC Docker tunnel)*
 
-### Estimated Monthly Render Hosting Costs
-- `siliconlab-web` (**Starter**, 512 MB RAM, no spin-down): **\$7/month**
-- Persistent Disk (**2 GB** @ \$0.25/GB/month): **\$0.50/month**
-- `siliconlab-eda-worker` (**Standard**, 2 GB RAM, 1 CPU for OpenROAD/Yosys/OpenSTA): **\$25/month**
-- **Full Real-EDA Production Total**: **~\$32.50/month**
-
-#### Cheaper Alternatives & Limitations
-- **Minimal Real-STA / Small HDL Tier (~\$14.50/month)**: Web Starter (\$7) + Disk (\$0.50) + Worker Starter (\$7, 512 MB RAM). *Limitation*: 512 MB RAM is enough for `OpenSTA`, `Icarus Verilog`, `Yosys` on small modules, and `gcc`, but large OpenROAD global/detailed routing jobs can hit out-of-memory limits.
-- **Educational / Browser-Only Free Tier (\$0/month)**: Free Web Service + client-side WASM/educational engines (`YoWASP Yosys`, `Pyodide`, `verilog-lite`, `sdc`). *Limitation*: Free Render services spin down after inactivity, offer no persistent `/var/data` SQLite disk, and disable live OpenROAD/OpenSTA/GCC execution.
-
-### Cloud Public Security Note
-- In cloud deployments (`render.yaml`), `ALLOW_PUBLIC_SHELL=false` disables raw bash execution on the backend worker, `RLIMIT_AS` caps process memory, and `Stop` cancels active backend `Popen` process groups via `/api/v1/cancel/{job_id}`. Note that running arbitrary untrusted C/C++/Python/Tcl still executes inside the single Docker worker container unless per-job microVM / Ephemeral Container sandboxing is added.
-
-### SQLite Database Backup & Recovery
-All permanent user accounts, saved code, quiz results, generated GDSII metadata, and execution logs live in `$SILICONLAB_DATA_DIR/siliconlab.db` (plus `.auth_secret`).
-
-**Backup (safe online snapshot via SQLite WAL checkpoint/copy):**
+### Step 3: Securely Connect Your Local Docker Worker (Optional)
 ```powershell
-# Local Windows
-Copy-Item ".\data\siliconlab.db" ".\backups\siliconlab_$(Get-Date -Format yyyyMMdd_HHmmss).db"
+# 1. Start the local non-root Docker EDA container
+docker compose up -d
 
-# On Render Shell (via SQLite .backup or Python sqlite3 backup API)
-python3 -c "import sqlite3; src=sqlite3.connect('/var/data/siliconlab.db'); dst=sqlite3.connect('/var/data/siliconlab.bak.db'); src.backup(dst); dst.close(); src.close()"
+# 2. Start a zero-cost HTTPS quick tunnel to port 8000 (keep .env EDA_BACKEND_TOKEN set!)
+cloudflared tunnel --url http://127.0.0.1:8000
 ```
+Paste the printed `https://*.trycloudflare.com` URL into Render's `EDA_BACKEND_URL` env var (along with the matching `EDA_BACKEND_TOKEN`) whenever you want remote users in `EDA_ALLOWED_EMAILS` to run live OpenROAD/OpenSTA jobs. Turn off `cloudflared` anytime to take your PC offline immediately.
 
-**Recovery:**
-Stop the web service or put it in maintenance mode, copy the `.bak.db` snapshot back to `$SILICONLAB_DATA_DIR/siliconlab.db` (remove stale `-wal`/`-shm` files if restoring from a cold copy), and restart `siliconlab-web`.
+### Estimated Monthly Hosting Costs
+- **Free Cloud Tier**: **\$0/month** (Render Free Web Service + Supabase Free Auth/DB/1GB Storage + optional local PC Docker worker when online). *Limitation*: Render Free spins down after ~15 minutes of inactivity (~30s cold start), and full OpenROAD/OpenSTA requires your local Docker worker to be online with an HTTPS tunnel.
+
+### Local SQLite Backup & Migration
+- Local fallback database lives at `$SILICONLAB_DATA_DIR/siliconlab.db`.
+- Signed-in Supabase users can click **"Migrate Local SQLite → Supabase"** in `/projects` to copy local projects, chip artifacts, progress, and logs without deleting local data.
 
 ## Verification Commands
 ```powershell

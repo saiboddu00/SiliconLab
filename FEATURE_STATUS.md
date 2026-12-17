@@ -1,34 +1,26 @@
-# SiliconLab Phase 6 — Complete Feature Status Audit
+# SiliconLab Phase 7 — Complete Feature Status Audit
 
 Last Audited: 2026-12-17
 
 ---
 
-## 1. Implemented and Verified
-- **Beginner Homepage & Die Explorer (`/`, `ChipHero.tsx`)**:
-  - Headline `"Learn VLSI from Zero. Build Your First Chip."` with three action links (`Learn VLSI from Zero`, `Practice VLSI Coding`, `Build Your First Chip`), zero-knowledge Q&A cards, plain-English `CPU` / `SRAM` / `Clock (PLL)` / `I/O` explanations, Continue Learning card, and interactive 10-step roadmap.
-- **Guided 15-Step Build Your First Chip Flow (`/labs/workflow`, `GuidedCounterSteps.tsx`)**:
-  - Guided 4-bit counter experience across all 15 stages (`Understand the Circuit` → `Generate and Download GDSII`) with `Previous Step`, `Next Step`, `Run Step`, `Run Complete Flow`, real vs educational badges, and automatic fabrication-readiness blockers when `WNS < 0` or DRC violations exist.
-- **Permanent SQLite Database Persistence & User Isolation (`/projects`, `/academy`, `/dashboard`, `/api/user/state`, `/api/auth/*`)**:
-  - Normalized SQLite tables (`users`, `user_state` including `quizResults`, `saved_projects`, `generated_chips`, `execution_history`) plus persistent `.auth_secret` across restarts.
-  - Strict multi-browser isolation verified via Playwright (`Alice` saved projects/chips/quiz progress invisible to `Bob`).
-- **Full-Width Coding Playground (`/playground`) & Real Backend Process Cancellation (`/api/eda/cancel`)**:
-  - Full-width Monaco editor with output console below, `Format`, `Undo`, `Redo`, `Copy`, `Clear`, `Reset`, `Save`, `Open Saved`, `Upload`, `Download`, `Fullscreen`, and `Stop` cancelling real backend `Popen` process groups via `/api/v1/cancel/{job_id}`.
-  - Backend applies `RLIMIT_AS` virtual memory caps and `ALLOW_PUBLIC_SHELL=false` in `render.yaml` cloud deployments.
-- **Navigation, Breadcrumbs, Assistant & Admin RBAC (`AppShell.tsx`, `/api/assistant`, `/admin`)**:
-  - Collapsible categories auto-collapsed in beginner mode, `Admin Console` hidden unless `user?.role === "admin"`, `/admin` enforces RBAC access restriction message for non-admins, `/api/assistant` uses server-side `OPENAI_API_KEY` when configured or clearly labeled `Offline Educational Help`.
-- **Render Blueprint (`render.yaml`, `/api/health`)**:
-  - Private Docker EDA worker (`pserv`, `ALLOW_PUBLIC_SHELL=false`), public Next.js frontend (`web`) with `/var/data` Persistent Disk mount (`SILICONLAB_DATA_DIR`), and documented SQLite backup/recovery & cost tiers.
+## 1. Implemented and Verified (Phase 1–7)
+- **Supabase SSR Integration & Schema Ready (`src/lib/supabase/*`, `src/middleware.ts`, `supabase/schema.sql`)**:
+  - `@supabase/supabase-js` and `@supabase/ssr` wired for Auth (`signUp`, `signInWithPassword`, `signOut`), PostgreSQL tables (`profiles`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`), strict `auth.uid()` RLS policies, private Storage bucket `chip-artifacts` download route (`/api/chips/[id]/download`), and safe non-destructive SQLite-to-Supabase migration (`/api/migrate/sqlite-to-supabase`).
+  - **Honest Live Probe Status**: Live HTTP probe to `https://jmkhelvqsxefgdmyihcx.supabase.co/auth/v1/settings` returned **200 OK**. PostgreSQL tables & private Storage bucket require the one-time execution of `supabase/schema.sql` in Supabase Dashboard → SQL Editor before cloud table CRUD activates; local SQLite persistence seamlessly remains active and tested until `schema.sql` is executed.
+- **100% Free Hosting Blueprint (`render.yaml`, `EDA_REQUIRE_AUTH`, `EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS`, `EDA_ALLOWED_EMAILS`)**:
+  - `render.yaml` uses Render `plan: free` web service + Supabase Free (**\$0/month, zero credit card required**), removing all paid disks and paid backend plans.
+  - Added authorization & unsafe-language policy gates (`authorizeEdaExecution`) blocking unauthenticated visitors and remote `bash`/`python`/`c`/`cpp` execution when public free-hosting env flags are enabled, plus live top-bar `EDA: Online` / `EDA: Offline` indicator.
+- **All Phase 1–6 Engineering Features Preserved & Verified**:
+  - Zero-knowledge Homepage, 16-Level Learning Academy + persistent quizzes, Full-Width Coding Playground + backend `SIGKILL` cancellation, Real OpenSTA SDC Constraint Studio, 15-Step Guided Counter Code-to-Chip Studio + 10 sample projects + KLayout GDSII (`42600 B`), and My Projects workspace.
 
 ---
 
 ## 2. Educational Mode Only
-- **Standalone Browser Calculators & Labs** (`/labs/sta`, `/labs/cmos`, `/labs/physical`, Educational Clock Network diagram): Clearly badged educational estimators; real Yosys/OpenSTA/OpenROAD/KLayout runs execute in `/labs/sdc`, `/labs/workflow`, and `/playground`.
+- **Standalone Browser Calculators & Labs** (`/labs/sta`, `/labs/cmos`, `/labs/physical`): Clearly labeled educational estimators; real Yosys/OpenSTA/OpenROAD/KLayout runs execute via the connected Docker worker.
 
 ---
 
-## 3. Database Clarification & Cloud Security Limitations
-- **Active Persisted DB (Verified)**: **SQLite** (`node:sqlite` + WAL mode, `/var/data/siliconlab.db` on Render Persistent Disk via `SILICONLAB_DATA_DIR`).
-- **PostgreSQL / Supabase**: Migration schema prepared at `db/migrations/001_init.sql`, not runtime-wired or tested against a live Postgres server in this release.
-- **Cloud Public Execution Risk**: Even with `ALLOW_PUBLIC_SHELL=false`, `RLIMIT_AS`, and non-root execution (`siliconworker`), untrusted Python/Tcl/C/C++ jobs run inside a shared worker container rather than per-job ephemeral microVMs.
-- **Render Deployment**: Blueprint [render.yaml](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/render.yaml) ready; awaiting user approval to provision on Render.
+## 3. Cloud / Database Limitations
+- **Supabase DDL Execution Required by User**: `supabase/schema.sql` must be pasted and run once inside Supabase SQL Editor (only the publishable key was provided, which cannot execute SQL DDL remotely).
+- **PC Offline Behavior**: When your local PC Docker worker tunnel is offline, Academy, Calculators, Supabase Login, Saved Projects, Browser Verilog, Educational SDC, and Pyodide Python work normally; real OpenROAD/OpenSTA/KLayout flows report offline instead of generating fake chip outputs.

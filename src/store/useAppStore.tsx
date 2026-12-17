@@ -32,9 +32,28 @@ export interface GeneratedChipArtifact {
   areaUm2: number;
   wnsNs: number | null;
   gdsBytes: number;
+  gdsStoragePath?: string;
+  downloadUrl?: string;
   gdsBase64?: string;
   staReport?: string;
   createdAt: string;
+}
+
+export interface SupabaseStatusInfo {
+  configured: boolean;
+  authReachable: boolean;
+  tablesReady: boolean;
+  storageReady: boolean;
+  missingTables?: string[];
+  details: string;
+}
+
+export interface EdaWorkerStatusInfo {
+  connected: boolean;
+  configured?: boolean;
+  requireAuth?: boolean;
+  unsafeLangsDisabled?: boolean;
+  message: string;
 }
 
 export interface ExecutionHistoryEntry {
@@ -120,6 +139,10 @@ export interface AuthUser {
 interface AppContextValue {
   user: AuthUser | null;
   authReady: boolean;
+  storageBackend: "supabase" | "sqlite" | null;
+  supabaseStatus: SupabaseStatusInfo | null;
+  edaStatus: EdaWorkerStatusInfo | null;
+  refreshEdaStatus: () => Promise<void>;
   setUser: (u: AuthUser | null) => void;
   completeAuth: (u: AuthUser, isNewRegistration?: boolean) => Promise<void>;
   refreshUserState: () => Promise<void>;
@@ -190,6 +213,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUserState] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [storageBackend, setStorageBackend] = useState<"supabase" | "sqlite" | null>(null);
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseStatusInfo | null>(null);
+  const [edaStatus, setEdaStatus] = useState<EdaWorkerStatusInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [completedLevels, setCompletedLevels] = useState<number[]>([0]);
   const [quizResults, setQuizResults] = useState<Record<number, { selectedIndex: number; correct: boolean }>>({});
@@ -230,6 +256,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const resetToGuestDefaults = useCallback(() => {
     dbHydratedUserRef.current = null;
+    setStorageBackend(null);
     setSettings(DEFAULT_SETTINGS);
     setCompletedLevels([0]);
     setQuizResults({});
@@ -247,6 +274,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const sRes = await fetch("/api/user/state", { cache: "no-store" });
       const sData = await sRes.json();
+      if (sData?.supabaseStatus) setSupabaseStatus(sData.supabaseStatus);
+      if (sData?.storageBackend) setStorageBackend(sData.storageBackend);
       if (!sData?.authenticated) return;
 
       const st = sData.state;
@@ -291,13 +320,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshEdaStatus = useCallback(async () => {
+    try {
+      const r = await fetch("/api/eda/status", { cache: "no-store" });
+      const d = await r.json();
+      setEdaStatus({
+        connected: Boolean(d.connected),
+        configured: Boolean(d.configured),
+        requireAuth: Boolean(d.requireAuth),
+        unsafeLangsDisabled: Boolean(d.unsafeLangsDisabled),
+        message: d.message || "EDA status checked.",
+      });
+    } catch {
+      setEdaStatus({ connected: false, message: "EDA status unavailable." });
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
+    refreshEdaStatus();
     (async () => {
       try {
         const authRes = await fetch("/api/auth/me", { cache: "no-store" });
         const authData = await authRes.json();
         if (!active) return;
+
+        if (authData?.supabaseStatus) setSupabaseStatus(authData.supabaseStatus);
+        if (authData?.backend) setStorageBackend(authData.backend);
 
         if (authData?.user) {
           setUserState(authData.user);
@@ -336,7 +385,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [loadFromSqlite]);
+  }, [loadFromSqlite, refreshEdaStatus]);
 
   // Persist changes: SQLite for authenticated users (never relying on localStorage for private permanent data),
   // guest localStorage only when unauthenticated.
@@ -583,6 +632,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         authReady,
+        storageBackend,
+        supabaseStatus,
+        edaStatus,
+        refreshEdaStatus,
         setUser: setUserState,
         completeAuth,
         refreshUserState,

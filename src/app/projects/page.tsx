@@ -35,6 +35,9 @@ const TOOL_NAMES: Record<string, string> = {
 export default function MyProjectsPage() {
   const {
     user,
+    storageBackend,
+    supabaseStatus,
+    refreshUserState,
     savedProjects,
     deleteProject,
     generatedChips,
@@ -46,6 +49,8 @@ export default function MyProjectsPage() {
   } = useAppStore();
 
   const [selectedChipSta, setSelectedChipSta] = useState<string | null>(null);
+  const [migrating, setMigrating] = useState(false);
+  const [migrateMsg, setMigrateMsg] = useState<string | null>(null);
 
   const downloadFile = (name: string, content: string) => {
     const blob = new Blob([content], { type: "text/plain" });
@@ -92,33 +97,81 @@ export default function MyProjectsPage() {
 
       {/* Database Persistence Status Card */}
       <Card
-        className={`p-4 text-xs flex flex-wrap items-center justify-between gap-3 ${
+        className={`p-4 text-xs flex flex-col gap-3 ${
           user
             ? "border-[#22C55E]/35 bg-[#22C55E]/5"
             : "border-[#F59E0B]/35 bg-[#F59E0B]/5"
         }`}
       >
-        <div className="flex items-start gap-2.5">
-          <Database className={`h-4 w-4 shrink-0 mt-0.5 ${user ? "text-[#22C55E]" : "text-[#F59E0B]"}`} />
-          <div>
-            {user ? (
-              <>
-                <strong className="text-[#22C55E]">Permanent SQLite Storage Active:</strong> Signed in as{" "}
-                <span className="font-mono-tech font-semibold text-[var(--text-primary)]">{user.email}</span>. All saved
-                projects, SDC/Verilog code, generated chips, settings, progress, bookmarks, and execution logs are stored
-                on the server database and synced across browsers and restarts.
-              </>
-            ) : (
-              <>
-                <strong className="text-[#F59E0B]">Guest Session Only:</strong> Sign in from the top bar to save code,
-                generated chips, and progress permanently into your private SQLite database account.
-              </>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Database className={`h-4 w-4 shrink-0 mt-0.5 ${user ? "text-[#22C55E]" : "text-[#F59E0B]"}`} />
+            <div>
+              {user ? (
+                <>
+                  <strong className="text-[#22C55E]">
+                    {storageBackend === "supabase"
+                      ? "Permanent Supabase Cloud Storage Active:"
+                      : "Permanent SQLite Storage Active:"}
+                  </strong>{" "}
+                  Signed in as{" "}
+                  <span className="font-mono-tech font-semibold text-[var(--text-primary)]">{user.email}</span>. All saved
+                  projects, SDC/Verilog code, generated chips, settings, progress, bookmarks, and execution logs sync
+                  across browsers and devices.
+                </>
+              ) : (
+                <>
+                  <strong className="text-[#F59E0B]">Guest Session Only:</strong> Sign in from the top bar to save code,
+                  generated chips, and progress permanently into your private cloud or SQLite database account.
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={user ? "green" : "orange"}>
+              {user ? (storageBackend === "supabase" ? "Supabase Synced" : "SQLite Synced") : "Local Guest"}
+            </Badge>
+            {user && storageBackend === "supabase" && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={migrating}
+                onClick={async () => {
+                  setMigrating(true);
+                  setMigrateMsg(null);
+                  try {
+                    const res = await fetch("/api/migrate/sqlite-to-supabase", { method: "POST" });
+                    const data = await res.json();
+                    setMigrateMsg(
+                      res.ok
+                        ? `${data.message} (Projects: ${data.migrated?.projects ?? 0}, Chips: ${data.migrated?.chips ?? 0})`
+                        : data.error || "Migration failed."
+                    );
+                    await refreshUserState();
+                  } catch {
+                    setMigrateMsg("Migration request failed.");
+                  } finally {
+                    setMigrating(false);
+                  }
+                }}
+              >
+                {migrating ? "Migrating..." : "Migrate Local SQLite → Supabase"}
+              </Button>
             )}
           </div>
         </div>
-        <div className="flex gap-2">
-          <Badge variant={user ? "green" : "orange"}>{user ? "SQLite Synced" : "Local Guest"}</Badge>
-        </div>
+
+        {supabaseStatus?.configured && !supabaseStatus.tablesReady && (
+          <div className="rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-2 text-[11px] text-[#38BDF8]">
+            Supabase Free Auth connected ({supabaseStatus.details}). Local SQLite remains safely active until{" "}
+            <code>supabase/schema.sql</code> is executed in Supabase SQL Editor.
+          </div>
+        )}
+        {migrateMsg && (
+          <div className="rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2 text-[11px] text-[#22C55E]">
+            {migrateMsg}
+          </div>
+        )}
       </Card>
 
       {/* Summary Stats Row */}
@@ -238,8 +291,20 @@ export default function MyProjectsPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {chip.gdsBase64 && (
-                    <Button size="sm" variant="primary" onClick={() => downloadGds(chip.topModule, chip.gdsBase64!)}>
+                  {(chip.gdsBase64 || chip.downloadUrl) && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        if (chip.downloadUrl && storageBackend === "supabase" && !chip.gdsBase64) {
+                          window.open(chip.downloadUrl, "_blank", "noopener,noreferrer");
+                        } else if (chip.gdsBase64) {
+                          downloadGds(chip.topModule, chip.gdsBase64);
+                        } else if (chip.downloadUrl) {
+                          window.open(chip.downloadUrl, "_blank", "noopener,noreferrer");
+                        }
+                      }}
+                    >
                       <Download className="h-3 w-3" /> Download .gds
                     </Button>
                   )}

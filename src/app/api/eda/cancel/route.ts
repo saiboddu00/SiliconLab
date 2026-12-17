@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
 
 export async function POST(req: NextRequest) {
+  const authz = await authorizeEdaExecution();
+  if (!authz.allowed) {
+    return NextResponse.json({ cancelled: false, error: authz.reason }, { status: authz.status });
+  }
+
   let body: { jobId?: string };
   try {
     body = await req.json();

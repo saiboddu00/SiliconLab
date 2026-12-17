@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
 
 export async function POST(req: NextRequest) {
   let body: { language?: string; code?: string; filename?: string; jobId?: string };
@@ -13,6 +13,14 @@ export async function POST(req: NextRequest) {
   const code = String(body.code || "");
   if (!language || !code || code.length > 100_000) {
     return NextResponse.json({ executedByBackend: false, message: "Language and bounded source code (<=100KB) required." }, { status: 400 });
+  }
+
+  const authz = await authorizeEdaExecution(language);
+  if (!authz.allowed) {
+    return NextResponse.json(
+      { executedByBackend: false, engine: "Policy Guard", message: authz.reason },
+      { status: authz.status }
+    );
   }
 
   const backendUrl = getEdaBackendUrl();

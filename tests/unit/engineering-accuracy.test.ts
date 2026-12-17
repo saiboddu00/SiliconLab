@@ -14,7 +14,8 @@ import { generateGdsiiBinary } from "@/engines/gdsii";
 import { analyzeNetlistTiming, buildEducationalPhysicalLayout, parseYosysNetlistJson } from "@/engines/yosys-synth";
 import { parseDef, parseOpenStaReport } from "@/engines/def-parser";
 import { hashPassword, verifyPassword, signSessionToken, verifySessionToken } from "@/lib/auth";
-import { getEdaBackendUrl } from "@/lib/eda-client";
+import { authorizeEdaExecution, getEdaBackendUrl } from "@/lib/eda-client";
+import { getSupabaseConfig } from "@/lib/supabase/config";
 
 describe("Section 29: Engineering & VLSI Accuracy Verification", () => {
   it("verifies clock frequencies and periods accurately", () => {
@@ -359,5 +360,32 @@ describe("Section 29: Engineering & VLSI Accuracy Verification", () => {
     process.env.EDA_BACKEND_URL = "https://worker.example.com/";
     expect(getEdaBackendUrl()).toBe("https://worker.example.com");
     process.env.EDA_BACKEND_URL = prevUrl;
+  });
+
+  it("verifies Phase 7 free-hosting EDA policy gates and Supabase config resolution", async () => {
+    const prevUnsafe = process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS;
+    const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const prevKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+    process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS = "false";
+    const blockedBash = await authorizeEdaExecution("bash");
+    expect(blockedBash.allowed).toBe(false);
+    expect(blockedBash.status).toBe(403);
+
+    const blockedPython = await authorizeEdaExecution("python");
+    expect(blockedPython.allowed).toBe(false);
+
+    const allowedVerilog = await authorizeEdaExecution("verilog");
+    expect(allowedVerilog.allowed).toBe(true);
+
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co/";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
+    const cfg = getSupabaseConfig();
+    expect(cfg.configured).toBe(true);
+    expect(cfg.url).toBe("https://example.supabase.co");
+
+    process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS = prevUnsafe;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = prevKey;
   });
 });

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseOpenStaReport } from "@/engines/def-parser";
-import { getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
 
 export interface OpenStaClockResult {
   name: string;
@@ -25,6 +25,19 @@ export async function POST(req: NextRequest) {
   const topModule = String(body.topModule || "counter_4bit");
   if (!verilog.trim() || sdc.length > 100_000) {
     return NextResponse.json({ realOpenStaUsed: false, error: "Hardware design and bounded SDC required." }, { status: 400 });
+  }
+
+  const authz = await authorizeEdaExecution("sdc");
+  if (!authz.allowed) {
+    return NextResponse.json(
+      {
+        realOpenStaUsed: false,
+        backendOffline: true,
+        engine: "Browser Educational SDC Analyzer",
+        message: authz.reason,
+      },
+      { status: authz.status }
+    );
   }
 
   const backendUrl = getEdaBackendUrl();

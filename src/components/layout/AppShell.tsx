@@ -32,6 +32,8 @@ import {
   Sun,
   Terminal,
   User,
+  Wifi,
+  WifiOff,
   Workflow,
   X,
   Zap,
@@ -83,6 +85,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const {
     user,
+    storageBackend,
+    edaStatus,
+    refreshEdaStatus,
     completeAuth,
     logoutUser,
     settings,
@@ -98,6 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [collapsed, setCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(256);
+  const [workerModalOpen, setWorkerModalOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     "Engineering Calculators": false,
     "VLSI Laboratories": false,
@@ -457,6 +463,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {settings.theme === "light" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
+            {/* Live Docker EDA Worker Online/Offline Pill */}
+            <button
+              onClick={() => {
+                refreshEdaStatus();
+                setWorkerModalOpen(true);
+              }}
+              title={edaStatus?.message || "Check Docker EDA worker online/offline status"}
+              className={cn(
+                "hidden sm:flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer transition-colors",
+                edaStatus?.connected
+                  ? "border-[#22C55E]/40 bg-[#22C55E]/15 text-[#22C55E]"
+                  : "border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]"
+              )}
+            >
+              {edaStatus?.connected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+              <span className="hidden xl:inline">{edaStatus?.connected ? "EDA: Online" : "EDA: Offline"}</span>
+            </button>
+
             {/* Full-screen lab toggle */}
             <button
               onClick={() => updateSettings({ fullScreenLab: !settings.fullScreenLab })}
@@ -628,7 +652,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
       )}
 
-      {/* Auth Modal (SQLite Persisted Accounts) */}
+      {/* Auth Modal (Supabase Cloud & Local SQLite Accounts) */}
       {authModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -657,6 +681,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   body: JSON.stringify({ email: authEmail, name: authName, password: authPassword }),
                 });
                 const data = await res.json();
+                if (data?.pendingVerification) {
+                  setAuthError(data.message || "Please confirm your email link to complete sign-in.");
+                  return;
+                }
                 if (!res.ok) {
                   setAuthError(data.error || "Authentication failed.");
                   return;
@@ -706,6 +734,51 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {authMode === "login" ? "Need an account? Register here" : "Already have an account? Sign in"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Local Docker EDA Worker Online/Offline Modal */}
+      {workerModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setWorkerModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-secondary)] p-5 shadow-2xl space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {edaStatus?.connected ? (
+                  <Wifi className="h-4 w-4 text-[#22C55E]" />
+                ) : (
+                  <WifiOff className="h-4 w-4 text-[#F59E0B]" />
+                )}
+                <h2 className="text-sm font-bold">
+                  Docker EDA Worker: {edaStatus?.connected ? "Online" : "Offline"}
+                </h2>
+              </div>
+              <button onClick={() => setWorkerModalOpen(false)} className="text-[var(--text-muted)]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-[var(--text-secondary)]">{edaStatus?.message}</p>
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3 space-y-1.5">
+              <div className="font-semibold text-[#38BDF8]">Always Available (Even When Your PC is Offline)</div>
+              <p className="text-[var(--text-muted)]">
+                Learning Academy, All Engineering Calculators, Account Login ({storageBackend === "supabase" ? "Supabase Free" : "SQLite"}), Saved Projects &amp; GDSII Downloads, Browser Verilog Simulator, Educational SDC Analyzer, and Pyodide Python.
+              </p>
+            </div>
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3 space-y-1.5">
+              <div className="font-semibold text-[#22C55E]">Connect Your PC Docker Worker Safely (Optional, \$0/mo)</div>
+              <code className="block rounded bg-[#0B0F19] p-2 font-mono-tech text-[11px] text-slate-200 overflow-x-auto">
+                docker compose up -d &amp;&amp; cloudflared tunnel --url http://127.0.0.1:8000
+              </code>
+              <p className="text-[var(--text-muted)]">
+                Paste the HTTPS tunnel URL into Render&apos;s <code>EDA_BACKEND_URL</code> env var with <code>EDA_REQUIRE_AUTH=true</code> so only authorized accounts can run Yosys/OpenSTA/OpenROAD/KLayout.
+              </p>
+            </div>
           </div>
         </div>
       )}
