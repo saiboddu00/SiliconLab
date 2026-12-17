@@ -6,7 +6,7 @@ dist/
 *.tsbuildinfo
 
 # Local Databases & Persistent Data
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm
