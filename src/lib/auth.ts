@@ -1,11 +1,40 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { cookies } from "next/headers";
 
 export const SESSION_COOKIE_NAME = "siliconlab_session";
-const FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
+
+let _cachedSecret: string | null = null;
 
 function getAuthSecret(): string {
-  return process.env.SILICONLAB_AUTH_SECRET || FALLBACK_SECRET;
+  if (process.env.SILICONLAB_AUTH_SECRET) {
+    return process.env.SILICONLAB_AUTH_SECRET;
+  }
+  if (_cachedSecret) return _cachedSecret;
+
+  // Persist fallback secret in SILICONLAB_DATA_DIR so server restarts never invalidate active sessions
+  try {
+    const dataDir = process.env.SILICONLAB_DATA_DIR || path.join(process.cwd(), "data");
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const secretFile = path.join(dataDir, ".auth_secret");
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, "utf8").trim();
+      if (existing.length >= 32) {
+        _cachedSecret = existing;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(secretFile, generated, { encoding: "utf8", mode: 0o600 });
+    _cachedSecret = generated;
+    return generated;
+  } catch {
+    _cachedSecret = crypto.randomBytes(32).toString("hex");
+    return _cachedSecret;
+  }
 }
 
 export function hashPassword(password: string): string {

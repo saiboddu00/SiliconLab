@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Editor from "@monaco-editor/react";
-import { Cpu, Maximize2, Minimize2, Play, Sparkles } from "lucide-react";
+import { Cpu, Maximize2, Minimize2, Play, Save, Sparkles } from "lucide-react";
 import { CHIP_PROJECTS, type ChipProjectTemplate } from "@/data/chip-projects";
 import { runEducationalVerilog, type VerilogSimResult } from "@/engines/verilog-lite";
 import { runTclSubset } from "@/engines/tcl-lite";
@@ -56,7 +56,8 @@ interface ChipFlowApiResponse {
 }
 
 export default function WorkflowStudioPage() {
-  const { settings, updateSettings, setRecentSimResult } = useAppStore();
+  const { settings, updateSettings, saveProject, recordChipGeneration, recordExecution, setRecentSimResult } = useAppStore();
+  const [savedBanner, setSavedBanner] = useState(false);
   const [project, setProject] = useState<ChipProjectTemplate>(CHIP_PROJECTS[4]); // 4-bit Counter default
   const [verilogCode, setVerilogCode] = useState(project.verilog);
   const [sdcCode, setSdcCode] = useState(project.sdc);
@@ -145,6 +146,24 @@ export default function WorkflowStudioPage() {
         `GDSII Generated: ${data.physical.gdsByteLength} bytes ready for download in GDSII Layout tab.`,
       ]);
       setRecentSimResult(`${data.netlist.topModule} (${stage}): ${data.netlist.cells.length} cells, GDSII ${data.physical.gdsByteLength}B`);
+      void recordExecution({
+        tool: "code-to-chip",
+        language: "verilog",
+        summary: `${data.netlist.topModule} ${stage}: ${data.netlist.cells.length} cells, WNS ${data.timing.wnsNs.toFixed(3)} ns`,
+        success: true,
+      });
+      if (stage === "chip") {
+        void recordChipGeneration({
+          topModule: data.netlist.topModule,
+          engine: `${data.synthesisEngine} + ${data.physicalEngine}`,
+          cellCount: data.netlist.cells.length,
+          areaUm2: data.netlist.totalAreaUm2,
+          wnsNs: data.timing.wnsNs,
+          gdsBytes: data.physical.gdsByteLength,
+          gdsBase64: data.physical.gdsBase64,
+          staReport: data.staReport || "",
+        });
+      }
       setActiveTab(stage === "synthesize" ? "output" : stage === "timing" ? "timing" : "circuit");
     } catch (err) {
       setConsoleLogs([...logs, `[ERROR] ${err instanceof Error ? err.message : String(err)}`]);
@@ -186,6 +205,23 @@ export default function WorkflowStudioPage() {
             </Button>
             <Button size="sm" variant="primary" onClick={() => runChipStage("chip")} disabled={running}>
               <Sparkles className="h-3.5 w-3.5" /> {running ? "Running..." : "Generate Chip"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                await saveProject({
+                  name: `${project.topModule}.v`,
+                  language: "verilog",
+                  code: verilogCode,
+                  sdcCode,
+                  tclCode,
+                });
+                setSavedBanner(true);
+                setTimeout(() => setSavedBanner(false), 2500);
+              }}
+            >
+              <Save className="h-3.5 w-3.5" /> {savedBanner ? "Saved!" : "Save Design"}
             </Button>
             <Button
               size="sm"

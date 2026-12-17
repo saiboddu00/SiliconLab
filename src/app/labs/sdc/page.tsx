@@ -18,6 +18,7 @@ import {
   Redo2,
   RotateCcw,
   Rows2,
+  Save,
   Square,
   Trash2,
   Undo2,
@@ -92,7 +93,8 @@ interface OpenStaRunResult {
 }
 
 export default function SdcStudioPage() {
-  const { settings } = useAppStore();
+  const { settings, saveProject, recordExecution } = useAppStore();
+  const [sdcSaved, setSdcSaved] = useState(false);
   const [sdcText, setSdcText] = useState(DEFAULT_SDC);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
@@ -286,6 +288,13 @@ export default function SdcStudioPage() {
           setExecutionPhase("Execution Failed");
         }
 
+        void recordExecution({
+          tool: "sdc-studio",
+          language: "sdc",
+          summary: `${selectedProject.topModule}: ${parsed.clocks[0]?.periodNs ?? "—"} ns OpenSTA run`,
+          success: Boolean(data.success),
+        });
+
         setConsoleLogs([
           ...headerLogs,
           data.realOpenStaUsed
@@ -317,7 +326,7 @@ export default function SdcStudioPage() {
         }
       }
     },
-    [selectedProject, designPorts, autoScroll, settings.reduceMotion]
+    [selectedProject, designPorts, autoScroll, settings.reduceMotion, recordExecution]
   );
 
   // Stop handler (real cancellation)
@@ -567,6 +576,22 @@ export default function SdcStudioPage() {
           </Button>
           <Button size="sm" variant="ghost" onClick={copyCode} title="Copy SDC">
             <Copy className="h-3.5 w-3.5" /> {copiedCode ? "Copied" : "Copy"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={async () => {
+              await saveProject({
+                name: `${selectedProject.topModule}_constraints.sdc`,
+                language: "sdc",
+                code: sdcText,
+              });
+              setSdcSaved(true);
+              setTimeout(() => setSdcSaved(false), 2000);
+            }}
+            title="Save SDC to My Projects"
+          >
+            <Save className="h-3.5 w-3.5" /> {sdcSaved ? "Saved" : "Save SDC"}
           </Button>
           <Button size="sm" variant="ghost" onClick={downloadSdc} title="Download .sdc">
             <Download className="h-3.5 w-3.5" /> Download

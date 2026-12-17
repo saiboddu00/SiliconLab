@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { LearningMode } from "@/data/glossary";
 import type { CalculatorDefinition } from "@/engines/calculator-registry";
 
@@ -19,7 +19,31 @@ export interface SavedProject {
   name: string;
   language: string;
   code: string;
+  sdcCode?: string;
+  tclCode?: string;
   updatedAt: string;
+}
+
+export interface GeneratedChipArtifact {
+  id: string;
+  topModule: string;
+  engine: string;
+  cellCount: number;
+  areaUm2: number;
+  wnsNs: number | null;
+  gdsBytes: number;
+  gdsBase64?: string;
+  staReport?: string;
+  createdAt: string;
+}
+
+export interface ExecutionHistoryEntry {
+  id: string;
+  tool: string;
+  language: string;
+  summary: string;
+  success: boolean;
+  createdAt: string;
 }
 
 export interface DashboardWidgetConfig {
@@ -95,7 +119,10 @@ export interface AuthUser {
 
 interface AppContextValue {
   user: AuthUser | null;
+  authReady: boolean;
   setUser: (u: AuthUser | null) => void;
+  completeAuth: (u: AuthUser, isNewRegistration?: boolean) => Promise<void>;
+  refreshUserState: () => Promise<void>;
   logoutUser: () => Promise<void>;
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
@@ -109,7 +136,13 @@ interface AppContextValue {
   calcHistory: SavedCalculation[];
   addCalculation: (item: Omit<SavedCalculation, "id" | "timestamp">) => void;
   savedProjects: SavedProject[];
-  saveProject: (proj: Omit<SavedProject, "id" | "updatedAt">) => void;
+  saveProject: (proj: Omit<SavedProject, "id" | "updatedAt">) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+  generatedChips: GeneratedChipArtifact[];
+  recordChipGeneration: (chip: Omit<GeneratedChipArtifact, "id" | "createdAt">) => Promise<void>;
+  deleteGeneratedChip: (id: string) => Promise<void>;
+  executionHistory: ExecutionHistoryEntry[];
+  recordExecution: (ev: Omit<ExecutionHistoryEntry, "id" | "createdAt">) => Promise<void>;
   recentSimResult: string;
   setRecentSimResult: (summary: string) => void;
   widgets: DashboardWidgetConfig[];
@@ -128,36 +161,43 @@ interface AppContextValue {
   clearUserData: () => void;
 }
 
-const STORAGE_KEY = "siliconlab_state_v1";
+const GUEST_STORAGE_KEY = "siliconlab_guest_v1";
+
+const DEFAULT_CALCS: SavedCalculation[] = [
+  {
+    id: "init-1",
+    toolId: "clock",
+    title: "500 MHz Clock Period",
+    summary: "500 MHz = 2 ns period (1 ns HIGH / 1 ns LOW)",
+    timestamp: "2026-01-01T00:00:00.000Z",
+  },
+];
+
+const DEFAULT_PROJECTS: SavedProject[] = [
+  {
+    id: "proj-1",
+    name: "half_adder.v",
+    language: "verilog",
+    code: "module half_adder(input a, input b, output sum, output carry);\n  assign sum = a ^ b;\n  assign carry = a & b;\nendmodule",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+];
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUserState] = useState<AuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [completedLevels, setCompletedLevels] = useState<number[]>([0]);
   const [favourites, setFavourites] = useState<string[]>(["/calculators/clock", "/labs/sta", "/playground"]);
   const [recentTools, setRecentTools] = useState<string[]>(["/calculators/clock", "/labs/digital"]);
-  const [calcHistory, setCalcHistory] = useState<SavedCalculation[]>([
-    {
-      id: "init-1",
-      toolId: "clock",
-      title: "500 MHz Clock Period",
-      summary: "500 MHz = 2 ns period (1 ns HIGH / 1 ns LOW)",
-      timestamp: new Date().toISOString(),
-    },
-  ]);
-  const [savedProjects, setSavedProjects] = useState<SavedProject[]>([
-    {
-      id: "proj-1",
-      name: "half_adder.v",
-      language: "verilog",
-      code: "module half_adder(input a, input b, output sum, output carry);\n  assign sum = a ^ b;\n  assign carry = a & b;\nendmodule",
-      updatedAt: new Date().toISOString(),
-    },
-  ]);
+  const [calcHistory, setCalcHistory] = useState<SavedCalculation[]>(DEFAULT_CALCS);
+  const [savedProjects, setSavedProjects] = useState<SavedProject[]>(DEFAULT_PROJECTS);
+  const [generatedChips, setGeneratedChips] = useState<GeneratedChipArtifact[]>([]);
+  const [executionHistory, setExecutionHistory] = useState<ExecutionHistoryEntry[]>([]);
   const [recentSimResult, setRecentSimResult] = useState<string>(
-    "No simulation run yet in this session. Open Coding Playground or RTL Studio to run a design."
+    "No simulation run yet in this session. Open Coding Playground or Code-to-Chip Studio to run a design."
   );
   const [widgets, setWidgets] = useState<DashboardWidgetConfig[]>(DEFAULT_WIDGETS);
   const [customCalculators, setCustomCalculators] = useState<CalculatorDefinition[]>([]);
@@ -172,64 +212,154 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([
     {
       id: "ann-1",
-      title: "SiliconLab v1.0 Launched",
-      body: "All offline calculators, interactive STA, SDC Studio, Digital Builder, and VCD Waveform Viewer are ready.",
+      title: "SiliconLab Ready",
+      body: "All calculators, SDC Constraint Studio, STA Lab, Coding Playground, and RTL-to-GDSII Studio are active.",
       status: "published",
       version: 1,
     },
   ]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantPrompt, setAssistantPrompt] = useState("Explain like I am a beginner");
+
+  // Track which authenticated user's SQLite state is currently loaded so we never overwrite DB on login
+  const dbHydratedUserRef = useRef<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
-  useEffect(() => {
+  const resetToGuestDefaults = useCallback(() => {
+    dbHydratedUserRef.current = null;
+    setSettings(DEFAULT_SETTINGS);
+    setCompletedLevels([0]);
+    setFavourites(["/calculators/clock", "/labs/sta", "/playground"]);
+    setRecentTools(["/calculators/clock", "/labs/digital"]);
+    setCalcHistory(DEFAULT_CALCS);
+    setSavedProjects(DEFAULT_PROJECTS);
+    setGeneratedChips([]);
+    setExecutionHistory([]);
+    setRecentSimResult("No simulation run yet in this session.");
+    setWidgets(DEFAULT_WIDGETS);
+  }, []);
+
+  const loadFromSqlite = useCallback(async (expectedUserId: string, seedOnEmpty = false) => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
-        if (Array.isArray(parsed.completedLevels)) setCompletedLevels(parsed.completedLevels);
-        if (Array.isArray(parsed.favourites)) setFavourites(parsed.favourites);
-        if (Array.isArray(parsed.recentTools)) setRecentTools(parsed.recentTools);
-        if (Array.isArray(parsed.calcHistory)) setCalcHistory(parsed.calcHistory);
-        if (Array.isArray(parsed.savedProjects)) setSavedProjects(parsed.savedProjects);
-        if (typeof parsed.recentSimResult === "string") setRecentSimResult(parsed.recentSimResult);
-        if (Array.isArray(parsed.widgets)) setWidgets(parsed.widgets);
-        if (Array.isArray(parsed.customCalculators)) setCustomCalculators(parsed.customCalculators);
-        if (parsed.featureFlags) setFeatureFlags(parsed.featureFlags);
-        if (Array.isArray(parsed.announcements)) setAnnouncements(parsed.announcements);
+      const sRes = await fetch("/api/user/state", { cache: "no-store" });
+      const sData = await sRes.json();
+      if (!sData?.authenticated) return;
+
+      const st = sData.state;
+      if (st) {
+        if (st.settings) setSettings({ ...DEFAULT_SETTINGS, ...st.settings });
+        if (Array.isArray(st.completedLevels)) setCompletedLevels(st.completedLevels);
+        if (Array.isArray(st.favourites)) setFavourites(st.favourites);
+        if (Array.isArray(st.recentTools)) setRecentTools(st.recentTools);
+        if (Array.isArray(st.calcHistory)) setCalcHistory(st.calcHistory);
+        if (Array.isArray(st.widgets)) setWidgets(st.widgets);
+        if (typeof st.recentSimResult === "string") setRecentSimResult(st.recentSimResult);
+      } else if (!seedOnEmpty) {
+        // Fresh clean user state when signing in to an account without saved state yet
+        setSettings(DEFAULT_SETTINGS);
+        setCompletedLevels([0]);
+        setFavourites(["/calculators/clock", "/labs/sdc", "/playground"]);
+        setRecentTools(["/calculators/clock"]);
+        setCalcHistory([]);
+        setWidgets(DEFAULT_WIDGETS);
       }
+
+      if (Array.isArray(sData.projects)) {
+        setSavedProjects(sData.projects);
+      } else {
+        setSavedProjects([]);
+      }
+      if (Array.isArray(sData.generatedChips)) {
+        setGeneratedChips(sData.generatedChips);
+      } else {
+        setGeneratedChips([]);
+      }
+      if (Array.isArray(sData.executionHistory)) {
+        setExecutionHistory(sData.executionHistory);
+      } else {
+        setExecutionHistory([]);
+      }
+      dbHydratedUserRef.current = expectedUserId;
     } catch {
-      // ignore corrupted storage
+      // ignore temporary network glitch
     }
-    // Hydrate authenticated user + SQLite persisted state if signed in
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then(async (authData) => {
-        if (authData?.user) {
-          setUser(authData.user);
-          const sRes = await fetch("/api/user/state");
-          const sData = await sRes.json();
-          if (sData?.authenticated && sData.state) {
-            const st = sData.state;
-            if (st.settings) setSettings({ ...DEFAULT_SETTINGS, ...st.settings });
-            if (Array.isArray(st.completedLevels)) setCompletedLevels(st.completedLevels);
-            if (Array.isArray(st.favourites)) setFavourites(st.favourites);
-            if (Array.isArray(st.calcHistory)) setCalcHistory(st.calcHistory);
-            if (Array.isArray(st.savedProjects)) setSavedProjects(st.savedProjects);
-            if (Array.isArray(st.widgets)) setWidgets(st.widgets);
-          }
-        }
-      })
-      .catch(() => null);
-    setHydrated(true);
   }, []);
 
   useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const authRes = await fetch("/api/auth/me", { cache: "no-store" });
+        const authData = await authRes.json();
+        if (!active) return;
+
+        if (authData?.user) {
+          setUserState(authData.user);
+          await loadFromSqlite(authData.user.id, false);
+        } else {
+          // Unauthenticated guest mode only: hydrate from guest localStorage
+          try {
+            const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
+              if (Array.isArray(parsed.completedLevels)) setCompletedLevels(parsed.completedLevels);
+              if (Array.isArray(parsed.favourites)) setFavourites(parsed.favourites);
+              if (Array.isArray(parsed.recentTools)) setRecentTools(parsed.recentTools);
+              if (Array.isArray(parsed.calcHistory)) setCalcHistory(parsed.calcHistory);
+              if (Array.isArray(parsed.savedProjects)) setSavedProjects(parsed.savedProjects);
+              if (typeof parsed.recentSimResult === "string") setRecentSimResult(parsed.recentSimResult);
+              if (Array.isArray(parsed.widgets)) setWidgets(parsed.widgets);
+              if (Array.isArray(parsed.customCalculators)) setCustomCalculators(parsed.customCalculators);
+              if (parsed.featureFlags) setFeatureFlags(parsed.featureFlags);
+              if (Array.isArray(parsed.announcements)) setAnnouncements(parsed.announcements);
+            }
+          } catch {
+            // ignore corrupted storage
+          }
+        }
+      } catch {
+        // offline fallback
+      } finally {
+        if (active) {
+          setHydrated(true);
+          setAuthReady(true);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadFromSqlite]);
+
+  // Persist changes: SQLite for authenticated users (never relying on localStorage for private permanent data),
+  // guest localStorage only when unauthenticated.
+  useEffect(() => {
     if (!hydrated) return;
+
+    if (user) {
+      if (dbHydratedUserRef.current !== user.id) return;
+      fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          state: {
+            settings,
+            completedLevels,
+            favourites,
+            recentTools,
+            calcHistory,
+            widgets,
+            recentSimResult,
+          },
+        }),
+      }).catch(() => null);
+      return;
+    }
+
     try {
       localStorage.setItem(
-        STORAGE_KEY,
+        GUEST_STORAGE_KEY,
         JSON.stringify({
           settings,
           completedLevels,
@@ -246,15 +376,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
     } catch {
       // ignore quota
-    }
-    if (user) {
-      fetch("/api/user/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          state: { settings, completedLevels, favourites, recentTools, calcHistory, savedProjects, widgets },
-        }),
-      }).catch(() => null);
     }
   }, [
     user,
@@ -281,6 +402,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     root.style.fontSize = settings.fontSize === "sm" ? "14px" : settings.fontSize === "lg" ? "18px" : "16px";
   }, [settings.theme, settings.reduceMotion, settings.fontSize]);
 
+  const completeAuth = async (authUser: AuthUser, isNewRegistration = false) => {
+    dbHydratedUserRef.current = null;
+    setUserState(authUser);
+    if (isNewRegistration) {
+      // Initialize clean starter projects for brand-new user and persist to SQLite
+      await loadFromSqlite(authUser.id, true);
+      await fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          state: {
+            settings: DEFAULT_SETTINGS,
+            completedLevels: [0],
+            favourites: ["/calculators/clock", "/labs/sdc", "/playground"],
+            recentTools: ["/calculators/clock"],
+            calcHistory: [],
+            widgets: DEFAULT_WIDGETS,
+            recentSimResult: "Account created cleanly.",
+          },
+        }),
+      }).catch(() => null);
+    } else {
+      await loadFromSqlite(authUser.id, false);
+    }
+  };
+
+  const refreshUserState = async () => {
+    if (user) {
+      await loadFromSqlite(user.id, false);
+    }
+  };
+
+  const logoutUser = async () => {
+    await fetch("/api/auth/me", { method: "DELETE" }).catch(() => null);
+    setUserState(null);
+    resetToGuestDefaults();
+  };
+
   const updateSettings = (patch: Partial<AppSettings>) => setSettings((s) => ({ ...s, ...patch }));
   const resetAllSettings = () => setSettings(DEFAULT_SETTINGS);
 
@@ -299,11 +458,82 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...prev.slice(0, 29),
     ]);
 
-  const saveProject = (proj: Omit<SavedProject, "id" | "updatedAt">) =>
-    setSavedProjects((prev) => [
-      { ...proj, id: `proj-${Date.now()}`, updatedAt: new Date().toISOString() },
-      ...prev.filter((p) => p.name !== proj.name),
-    ]);
+  const saveProject = async (proj: Omit<SavedProject, "id" | "updatedAt">) => {
+    const optimistic: SavedProject = {
+      ...proj,
+      id: `proj-${Date.now()}`,
+      updatedAt: new Date().toISOString(),
+    };
+    setSavedProjects((prev) => [optimistic, ...prev.filter((p) => p.name !== proj.name)]);
+
+    if (user) {
+      await fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectEvent: {
+            name: proj.name,
+            language: proj.language,
+            code: proj.code,
+            sdcCode: proj.sdcCode || "",
+            tclCode: proj.tclCode || "",
+          },
+        }),
+      }).catch(() => null);
+      await loadFromSqlite(user.id, false);
+    }
+  };
+
+  const deleteProject = async (id: string) => {
+    setSavedProjects((prev) => prev.filter((p) => p.id !== id));
+    if (user) {
+      await fetch(`/api/user/state?kind=project&id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+  };
+
+  const recordChipGeneration = async (chip: Omit<GeneratedChipArtifact, "id" | "createdAt">) => {
+    const optimistic: GeneratedChipArtifact = {
+      ...chip,
+      id: `chip-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+    setGeneratedChips((prev) => [optimistic, ...prev.slice(0, 19)]);
+    if (user) {
+      await fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chipEvent: chip }),
+      }).catch(() => null);
+      await loadFromSqlite(user.id, false);
+    }
+  };
+
+  const deleteGeneratedChip = async (id: string) => {
+    setGeneratedChips((prev) => prev.filter((c) => c.id !== id));
+    if (user) {
+      await fetch(`/api/user/state?kind=chip&id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }).catch(() => null);
+    }
+  };
+
+  const recordExecution = async (ev: Omit<ExecutionHistoryEntry, "id" | "createdAt">) => {
+    const optimistic: ExecutionHistoryEntry = {
+      ...ev,
+      id: `exec-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+    setExecutionHistory((prev) => [optimistic, ...prev.slice(0, 39)]);
+    if (user) {
+      await fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ executionEvent: ev }),
+      }).catch(() => null);
+    }
+  };
 
   const addCustomCalculator = (calc: CalculatorDefinition) =>
     setCustomCalculators((prev) => [...prev.filter((c) => c.id !== calc.id), calc]);
@@ -317,28 +547,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const exportUserData = () =>
-    JSON.stringify({ settings, completedLevels, favourites, calcHistory, savedProjects }, null, 2);
+    JSON.stringify(
+      {
+        user,
+        settings,
+        completedLevels,
+        favourites,
+        calcHistory,
+        savedProjects,
+        generatedChips: generatedChips.map((c) => ({ ...c, gdsBase64: c.gdsBase64 ? "[binary omitted]" : "" })),
+        executionHistory,
+      },
+      null,
+      2
+    );
 
   const clearUserData = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setSettings(DEFAULT_SETTINGS);
-    setCompletedLevels([]);
-    setFavourites([]);
-    setRecentTools([]);
-    setCalcHistory([]);
-    setWidgets(DEFAULT_WIDGETS);
-  };
-
-  const logoutUser = async () => {
-    await fetch("/api/auth/me", { method: "DELETE" }).catch(() => null);
-    setUser(null);
+    localStorage.removeItem(GUEST_STORAGE_KEY);
+    resetToGuestDefaults();
   };
 
   return (
     <AppContext.Provider
       value={{
         user,
-        setUser,
+        authReady,
+        setUser: setUserState,
+        completeAuth,
+        refreshUserState,
         logoutUser,
         settings,
         updateSettings,
@@ -353,6 +589,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addCalculation,
         savedProjects,
         saveProject,
+        deleteProject,
+        generatedChips,
+        recordChipGeneration,
+        deleteGeneratedChip,
+        executionHistory,
+        recordExecution,
         recentSimResult,
         setRecentSimResult,
         widgets,

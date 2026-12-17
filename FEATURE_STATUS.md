@@ -1,40 +1,30 @@
-# SiliconLab Phase 5 — Complete Feature Status Audit
+# SiliconLab Phase 5.1 — Complete Feature Status Audit
 
 Last Audited: 2026-12-17
 
 ---
 
 ## 1. Implemented and Verified
-- **Render Blueprint & Cloud Deployment Readiness (`render.yaml`, `backend/Dockerfile`, `/api/health`)**:
-  - `render.yaml` defines `siliconlab-web` (`type: web`, Node runtime, Persistent Disk `/var/data` for SQLite via `SILICONLAB_DATA_DIR`, health check `/api/health`) and `siliconlab-eda-worker` (`type: pserv`, Docker runtime, `openroad/orfs:latest` + Icarus Verilog + Verilator + GHDL + KLayout + Tcl + GCC/G++, auto-generated `EDA_BACKEND_TOKEN`, concurrency cap `EDA_MAX_CONCURRENCY=4`, rate limiting `EDA_RATE_LIMIT=30`).
-  - Normalized backend URL handling (`src/lib/eda-client.ts`) supports both full HTTP/HTTPS URLs and Render internal `host:port` service discovery (`0` hardcoded localhost URLs in application source).
-  - Security hardening: constant-time `hmac.compare_digest` worker auth, POSIX `resource.setrlimit` CPU/file-size bounds, non-root `siliconworker` UID `10001`, and expanded sandbox blocks across SDC, Tcl, and restricted bash.
-- **SDC Constraint Studio Redesign & Validation Fixes (`/labs/sdc`, `src/engines/sdc.ts`, `backend/app/executor.py`, `/api/eda/sdc-sta`)**:
-  - Full-width stacked workflow + optional Split View, draggable editor height, word wrap, inline Monaco error markers, `Results Outdated`, `Design Validation Failed` (`STA-0366` / nonexistent port & empty collection checks), OpenSTA duplicate replacement & `-add` multi-clock semantics, edge-aligned waveform canvas (`SVG` & `PNG`), and real OpenSTA timing paths.
-- **Site-Wide Responsive & UI Polish + English-Only Platform**:
-  - Zero horizontal overflow (`375x812` mobile, `1280x800` laptop, `1440x900` desktop) and zero Telugu remnants.
-- **Code-to-Chip Studio (`/labs/workflow`), Bento Dashboard (`/dashboard`), Academy, Interview Prep, Calculators, Playgrounds, SQLite Auth**:
-  - All 10 sample projects verified end-to-end (Yosys + OpenSTA + OpenROAD + KLayout `Nangate45` GDSII).
+- **Permanent SQLite Database Persistence & User Isolation (`/projects`, `/api/user/state`, `/api/auth/*`, `src/lib/db.ts`, `src/lib/auth.ts`)**:
+  - Verified normalized SQLite tables (`users`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`) plus persistent `.auth_secret` across app & Docker restarts.
+  - Verified with multi-browser Playwright contexts: User A saves Verilog/SDC/Playground code and real `counter_4bit` GDSII chips (`42600 B .gds`), logs out, signs in from a fresh empty browser context (`0` prior `localStorage`), and retrieves all saved artifacts; User B in a separate context cannot access User A's private data.
+- **Coding Playground (`/playground`)**:
+  - Verified Monaco loading, `Run Code`, `Stop` (`AbortController`), `Clear`, `Reset`, `Save` (to SQLite), `Download`, `Upload`, and real execution for Verilog, Tcl, Python, C, and all Docker-backed toolchains.
+- **Beginner Homepage, Expandable Navigation & All 21 Routes Audited**:
+  - Organized primary navigation (`Home`, `Dashboard`, `Learning Academy`, expandable `Engineering Calculators`, expandable `VLSI Laboratories`, `Coding Playground`, `Code-to-Chip Studio`, `My Projects`, `Interview Preparation`, `Settings`, `Admin Console`).
+  - Added **Start Learning**, **Continue Learning**, and interactive **10-Stage Beginner Roadmap** (`VLSI Fundamentals` -> `RTL-to-GDSII`).
+  - Audited all 21 routes via Playwright (`HTTP < 400`, zero console errors, zero React hydration/page errors).
+- **Render Blueprint (`render.yaml`, `/api/health`) & Security Hardening**:
+  - Private Docker EDA worker (`pserv`), public Next.js frontend (`web`) with `/var/data` Persistent Disk mount (`SILICONLAB_DATA_DIR`), `EDA_MAX_CONCURRENCY=4`, `EDA_RATE_LIMIT=30`, `hmac.compare_digest` auth, POSIX rlimits, and zero hardcoded localhost URLs.
 
 ---
 
 ## 2. Educational Mode Only
-- **Standalone Browser Calculators & Labs** (`/labs/sta` sliders, `/labs/cmos` Square-Law MOSFET + Elmore RC models, `/labs/physical` first-order estimators, Conceptual Clock Network Diagram tab): Clearly badged educational diagrams/models; genuine OpenSTA/OpenROAD results run in `/labs/sdc`, `/labs/workflow`, and `/playground`.
-- **Offline Browser Fallback Mode**: Runs YoWASP Yosys WASM, Verilog subset, Tcl subset, and local SDC parser when Docker is unreachable.
+- **Standalone Browser Calculators & Labs** (`/labs/sta`, `/labs/cmos`, `/labs/physical`, Educational Clock Network diagram): Clearly badged educational estimators; real Yosys/OpenSTA/OpenROAD/KLayout runs execute in `/labs/sdc`, `/labs/workflow`, and `/playground`.
 
 ---
 
-## 3. Implemented but Not Verified Live on Render Cloud
-- **Render Blueprint Live Provisioning**: `render.yaml`, `/api/health`, `/var/data` disk configuration, and internal `host:port` routing are implemented and locally tested, awaiting user approval to apply on Render.
-- **PostgreSQL / Supabase Multi-Node Cloud Migration (`db/migrations/001_init.sql`)**: Schema ready; persistent storage verified via SQLite.
-- **SKY130HD Multi-Project PDK Flow**: `sky130hd` PDK is bundled inside `openroad/orfs`; automated end-to-end verification ran on `nangate45`.
-
----
-
-## 4. Blocked by Missing Dependencies
-- **None** (`Git`, `WSL2`, `Ubuntu`, `Docker Desktop`, and `vlsiproject-eda-worker-1` are operational).
-
----
-
-## 5. Not Implemented
-- **Full Multi-Corner SPICE (`ngspice`/`Xyce`)** and **Proprietary Foundry Sign-off Calibre Decks**.
+## 3. Database Clarification & Cloud Status
+- **Active Persisted DB (Verified)**: **SQLite** (`node:sqlite` + WAL mode, `/var/data/siliconlab.db` on Render Persistent Disk via `SILICONLAB_DATA_DIR`).
+- **PostgreSQL / Supabase**: Migration schema prepared at `db/migrations/001_init.sql`, not runtime-wired or tested against a live Postgres server in this release.
+- **Render Deployment**: Blueprint [render.yaml](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/render.yaml) ready; awaiting user approval to provision on Render.

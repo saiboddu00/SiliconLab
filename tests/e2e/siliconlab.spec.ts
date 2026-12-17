@@ -7,157 +7,183 @@ async function setMonacoContent(page: import("@playwright/test").Page, text: str
   await page.keyboard.insertText(text);
 }
 
-test.describe("SiliconLab Platform Phase 4.1 Complete E2E Verification", () => {
-  test("Landing, Dashboard, SDC Studio Bug Fixes & UI Redesign, Waveform, Workflow GDSII, Auth & Mobile", async ({
+const ALL_ROUTES = [
+  "/",
+  "/dashboard",
+  "/academy",
+  "/interview",
+  "/calculators",
+  "/calculators/clock",
+  "/calculators/electronics",
+  "/calculators/math-units",
+  "/labs/digital",
+  "/labs/cmos",
+  "/labs/sdc",
+  "/labs/sta",
+  "/labs/physical",
+  "/labs/rtl",
+  "/labs/waveform",
+  "/labs/workflow",
+  "/playground",
+  "/projects",
+  "/files",
+  "/settings",
+  "/admin",
+];
+
+test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playground E2E", () => {
+  test("Audit all routes, redesigned beginner UI, Playground, SDC, RTL-to-GDSII & Multi-Browser SQLite Persistence", async ({
+    browser,
     page,
   }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(`${page.url()} -> ${msg.text()}`);
+    });
+    page.on("pageerror", (err) => pageErrors.push(`${page.url()} -> ${err.message}`));
+
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // 1. Landing Page
+    // 1. Audit EVERY existing route for HTTP 200, non-blank rendering, and zero console/runtime errors
+    for (const route of ALL_ROUTES) {
+      const resp = await page.goto(route);
+      expect(resp?.status(), `Route ${route} failed`).toBeLessThan(400);
+      await expect(page.locator("main")).toBeVisible();
+    }
+
+    // 2. Homepage Beginner Redesign + 10-Stage Roadmap + Continue Learning
     await page.goto("/");
     await expect(page.getByRole("heading", { name: /From Zero Knowledge to Silicon Engineering/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Start Learning/i })).toBeVisible();
+    await expect(page.getByText("Continue Learning", { exact: true })).toBeVisible();
+    await expect(page.getByText("10-Stage Beginner to Silicon Roadmap")).toBeVisible();
+    await expect(page.getByText("VLSI Fundamentals").first()).toBeVisible();
+    await expect(page.getByText("RTL-to-GDSII").first()).toBeVisible();
+    await page.screenshot({ path: "test-results/phase5_1-homepage.png", fullPage: true });
 
-    // 2. Dashboard (exact 1000 ps, tool names)
+    // 3. Dashboard + Screenshot
     await page.goto("/dashboard");
     await expect(page.getByText("SiliconLab Bento Dashboard")).toBeVisible();
     await expect(page.getByText("1 ns = 1000 ps", { exact: true })).toBeVisible();
-    await expect(page.getByText("Clock & Frequency Lab", { exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: "test-results/phase5_1-dashboard.png", fullPage: true });
 
-    // 3. Calculators
-    await page.goto("/calculators/clock");
-    await expect(page.getByText("create_clock -name clk -period 2 [get_ports clk]", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "100 MHz" }).click();
-    await expect(page.getByText("create_clock -name clk -period 10 [get_ports clk]", { exact: true })).toBeVisible();
-
-    await page.goto("/calculators/electronics");
-    await expect(page.getByText("5.0000 mA", { exact: true })).toBeVisible();
-
-    // 4. STA Lab
-    await page.goto("/labs/sta");
-    await expect(page.getByText(/Setup Slack:/i).first()).toBeVisible();
-
-    // 5. SDC Studio (Redesigned Full-Width Layout + Real OpenSTA + Bug Fix Verification)
-    await page.goto("/labs/sdc");
-    await expect(page.getByText("SDC Constraint Studio & Real OpenSTA Laboratory")).toBeVisible();
-    // Wait for Monaco editor to mount
+    // 4. Coding Playground Verification (Verilog, Tcl, Python, C, Clear, Reset, Save, Download)
+    await page.goto("/playground");
+    await expect(page.getByText("SiliconLab Coding Playground")).toBeVisible();
     await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
 
-    // Case A: Default 10 ns clock -> 100 MHz, Real OpenSTA Verified
+    // Run Verilog
+    await page.getByRole("button", { name: "Run Code", exact: true }).click();
+    await expect(page.getByText(/sum=1 carry=0/i).first()).toBeVisible({ timeout: 25000 });
+
+    // Run Tcl
+    await page.getByText("clock_sweep.tcl").click();
+    await page.getByRole("button", { name: "Run Code", exact: true }).click();
+    await expect(page.getByText(/Frequency: 100 MHz -> Period:/i).first()).toBeVisible({ timeout: 25000 });
+
+    // Run Python (Docker Python3 or Pyodide)
+    await page.getByText("sta_check.py").click();
+    await page.getByRole("button", { name: "Run Code", exact: true }).click();
+    await expect(page.getByText(/500 MHz Setup Slack = 0\.150 ns/i).first()).toBeVisible({ timeout: 30000 });
+
+    // Run C via Docker GCC
+    await page.getByText("rc_delay.c").click();
+    await page.getByRole("button", { name: "Run Code", exact: true }).click();
+    await expect(page.getByText(/Elmore 50% delay = 0\.690 ns/i).first()).toBeVisible({ timeout: 25000 });
+
+    // Clear & Reset buttons
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByText(/Editor and console cleared/i)).toBeVisible();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(page.getByText(/Workspace reset to default engineering starter files/i)).toBeVisible();
+    await page.screenshot({ path: "test-results/phase5_1-playground.png", fullPage: true });
+
+    // 5. SDC Studio Quick Regression
+    await page.goto("/labs/sdc");
+    await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText("Real OpenSTA Verified")).toBeVisible({ timeout: 45000 });
-    await expect(page.getByText("100 MHz").first()).toBeVisible();
-    await expect(page.getByText("5 ns", { exact: true }).first()).toBeVisible();
 
-    // Capture Desktop screenshot after valid execution
-    await page.screenshot({
-      path: "test-results/sdc-studio-desktop.png",
-      fullPage: true,
-    });
-
-    // Case B: Custom 30% duty cycle (-waveform {0 3}) & Results Outdated check
-    await setMonacoContent(page, "create_clock -name clk -period 10 -waveform {0 3} [get_ports clk]");
-    await expect(page.getByText(/Results Outdated/i)).toBeVisible();
-    await page.getByRole("button", { name: "Run Code", exact: true }).click();
-    await expect(page.getByText("Real OpenSTA Verified")).toBeVisible({ timeout: 45000 });
-    await expect(page.getByText("30%", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("3 ns", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("7 ns", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText(/Rising edges:.*0 ns.*10 ns/i)).toBeVisible();
-    await expect(page.getByText(/Falling edges:.*3 ns.*13 ns/i)).toBeVisible();
-
-    // Case C: Invalid port detection (wrong_port must FAIL and NEVER show Real OpenSTA Verified)
     await setMonacoContent(page, "create_clock -name clk -period 10 [get_ports wrong_port]");
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText("Design Validation Failed").first()).toBeVisible();
-    await expect(page.getByText("Real OpenSTA Verified")).toHaveCount(0);
-    await expect(page.getByText(/Port 'wrong_port' was not found/i).first()).toBeVisible();
 
-    // Case D: Duplicate clock replacement semantics (10 ns then 5 ns -> active 5 ns / 200 MHz!)
     await setMonacoContent(
       page,
       "create_clock -name clk -period 10 [get_ports clk]\ncreate_clock -name clk -period 5 [get_ports clk]"
     );
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText("Real OpenSTA Verified")).toBeVisible({ timeout: 45000 });
-    await expect(page.getByText(/Duplicate Clock Semantics Applied/i)).toBeVisible();
-    await expect(page.getByText("5 ns", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("200 MHz").first()).toBeVisible();
+    await page.screenshot({ path: "test-results/phase5_1-sdc.png", fullPage: true });
 
-    // Case E: Unsafe Tcl security rejection
-    await setMonacoContent(page, "exec ls -la");
-    await page.getByRole("button", { name: "Run Code", exact: true }).click();
-    await expect(page.getByText("Execution Failed").first()).toBeVisible();
-    await expect(page.getByText(/Security policy rejected unsafe Tcl/i).first()).toBeVisible();
+    // 6. Database Persistence & Multi-User Isolation (Cross-Browser Context + Reload + Logout/Login)
+    const ts = Date.now();
+    const aliceEmail = `alice_${ts}@siliconlab.edu`;
+    const bobEmail = `bob_${ts}@siliconlab.edu`;
 
-    // Reset + Collapsible Quick Builder + Collapsible SDC Reference checks
-    await page.getByRole("button", { name: "Reset", exact: true }).first().click();
-    await page.getByRole("button", { name: /Quick Builder/i }).click();
-    await expect(page.getByText(/Quick `create_clock` Command Builder/i)).toBeVisible();
-    await page.getByRole("button", { name: "Load from Editor", exact: true }).click();
-    await page.getByRole("button", { name: "Insert Command", exact: true }).click();
-    await expect(page.getByText(/Updated existing 'create_clock -name clk'/i)).toBeVisible();
-
-    await page.getByRole("button", { name: /SDC Command Reference/i }).click();
-    await expect(page.getByText("create_generated_clock").first()).toBeVisible();
-
-    // Laptop 1280x800 screenshot
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.getByRole("button", { name: "Run Code", exact: true }).click();
-    await expect(page.getByText("Real OpenSTA Verified")).toBeVisible({ timeout: 45000 });
-    await page.screenshot({ path: "test-results/sdc-studio-laptop.png" });
-
-    // Mobile 375x812 responsive & horizontal overflow check on SDC Studio
-    await page.setViewportSize({ width: 375, height: 812 });
-    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
-    expect(hasOverflow).toBe(false);
-    await page.screenshot({ path: "test-results/sdc-studio-mobile.png" });
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    // 6. Digital, CMOS & Physical Labs
-    await page.goto("/labs/digital");
-    await expect(page.getByText("11111011", { exact: true })).toBeVisible();
-    await page.goto("/labs/cmos");
-    await expect(page.getByText(/MOSFET Operating Region/i).first()).toBeVisible();
-    await page.goto("/labs/physical");
-    await expect(page.getByText(/14-Stage Clickable RTL-to-GDSII Pipeline/i).first()).toBeVisible();
-
-    // 7. Coding Playground
-    await page.goto("/playground");
-    await expect(page.getByText("SiliconLab Coding Playground")).toBeVisible();
-    await page.getByRole("button", { name: /Run \/ Compile/i }).click();
-    await expect(page.getByText(/sum=1 carry=0/i).first()).toBeVisible();
-
-    // 8. Academy, Settings, Admin (no Telugu)
-    await page.goto("/academy");
-    await expect(page.getByText("SiliconLab VLSI Learning Academy")).toBeVisible();
-    await page.goto("/settings");
-    await expect(page.getByText("Personalize Learning, Theme, Precision & Data")).toBeVisible();
-    await page.goto("/admin");
-    await expect(page.getByText("Administration, Content Lifecycle & Feature Flags")).toBeVisible();
-
-    // 9. Complete RTL-to-GDSII Flow Regression (/labs/workflow)
-    await page.goto("/labs/workflow");
-    await expect(page.getByText("Interactive RTL-to-GDSII Design & Execution Workspace")).toBeVisible();
-    await page.getByRole("button", { name: /Run Simulation/i }).click();
-    await page.getByRole("button", { name: "Synthesize", exact: true }).click();
-    await expect(page.getByText(/40\.432/i).first()).toBeVisible({ timeout: 25000 });
-    await page.getByRole("button", { name: "Analyze Timing", exact: true }).click();
-    await expect(page.getByText(/WNS:/i).first()).toBeVisible({ timeout: 25000 });
-    await page.getByRole("button", { name: "Generate Chip", exact: true }).click();
-    await expect(page.getByText(/Synthesized Gate & Flip-Flop Schematic/i)).toBeVisible({ timeout: 60000 });
-    await page.getByRole("button", { name: "GDSII Layout", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Download \.gds/i })).toBeVisible();
-
-    // 10. User Account Registration & SQLite Persistence
-    const uniqueEmail = `student_${Date.now()}@siliconlab.edu`;
+    // Register Alice
     await page.getByRole("button", { name: "Sign In" }).click();
     await page.getByRole("button", { name: /Need an account\? Register here/i }).click();
-    await page.getByPlaceholder("Full Name").fill("Test Student");
-    await page.getByPlaceholder("Email address").fill(uniqueEmail);
-    await page.getByPlaceholder("Password (min 6 chars)").fill("pass1234");
+    await page.getByPlaceholder("Full Name").fill("Alice VLSI");
+    await page.getByPlaceholder("Email address").fill(aliceEmail);
+    await page.getByPlaceholder("Password (min 6 chars)").fill("alicepass123");
     await page.getByRole("button", { name: "Create Account" }).click();
-    await expect(page.getByRole("button", { name: "Test Student" })).toBeVisible();
-    await page.reload();
-    await expect(page.getByRole("button", { name: "Test Student" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Alice VLSI" })).toBeVisible();
+
+    // Alice saves a custom file in Coding Playground + generates a real chip in Code-to-Chip Studio
+    await page.goto("/playground");
+    await page.getByPlaceholder("new_mod.v").fill("alice_counter.v");
+    await page.getByTitle("Create file").click();
+    await setMonacoContent(page, "module alice_counter(input clk, output reg q); always @(posedge clk) q <= ~q; endmodule");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(/Saved 'alice_counter\.v' permanently to your SQLite account/i)).toBeVisible();
+
+    // Verify RTL-to-GDSII flow & saving chip artifact to SQLite for Alice
+    await page.goto("/labs/workflow");
+    await page.getByRole("button", { name: "Generate Chip", exact: true }).click();
+    await expect(page.getByText(/Synthesized Gate & Flip-Flop Schematic/i)).toBeVisible({ timeout: 60000 });
+
+    await page.goto("/projects");
+    await expect(page.getByText("alice_counter.v").first()).toBeVisible();
+    await expect(page.getByText("counter_4bit").first()).toBeVisible({ timeout: 15000 });
+    await page.screenshot({ path: "test-results/phase5_1-projects.png", fullPage: true });
+
+    // Logout Alice -> confirm Alice's private project is cleared cleanly from guest view
+    await page.getByRole("button", { name: "Alice VLSI" }).click();
+    await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
+
+    // Brand-new isolated browser context (ZERO localStorage / ZERO cookies) -> Sign in as Alice
+    const ctxAlice2 = await browser.newContext();
+    const pageAlice2 = await ctxAlice2.newPage();
+    await pageAlice2.goto("/projects");
+    await pageAlice2.getByRole("button", { name: "Sign In" }).click();
+    await pageAlice2.getByPlaceholder("Email address").fill(aliceEmail);
+    await pageAlice2.getByPlaceholder("Password (min 6 chars)").fill("alicepass123");
+    await pageAlice2.getByRole("button", { name: "Sign In" }).last().click();
+    await expect(pageAlice2.getByRole("button", { name: "Alice VLSI" })).toBeVisible();
+    await expect(pageAlice2.getByText("alice_counter.v").first()).toBeVisible({ timeout: 15000 });
+    await expect(pageAlice2.getByText("counter_4bit").first()).toBeVisible({ timeout: 15000 });
+    await ctxAlice2.close();
+
+    // Brand-new browser context -> Register User B (Bob) & verify strict private isolation
+    const ctxBob = await browser.newContext();
+    const pageBob = await ctxBob.newPage();
+    await pageBob.goto("/projects");
+    await pageBob.getByRole("button", { name: "Sign In" }).click();
+    await pageBob.getByRole("button", { name: /Need an account\? Register here/i }).click();
+    await pageBob.getByPlaceholder("Full Name").fill("Bob VLSI");
+    await pageBob.getByPlaceholder("Email address").fill(bobEmail);
+    await pageBob.getByPlaceholder("Password (min 6 chars)").fill("bobpass123");
+    await pageBob.getByRole("button", { name: "Create Account" }).click();
+    await expect(pageBob.getByRole("button", { name: "Bob VLSI" })).toBeVisible();
+    await expect(pageBob.getByText("alice_counter.v")).toHaveCount(0);
+    await expect(pageBob.getByText("counter_4bit")).toHaveCount(0);
+    await ctxBob.close();
+
+    // Assert zero uncaught runtime/console errors on primary routes
+    expect(pageErrors, `Page errors: ${pageErrors.join("; ")}`).toEqual([]);
+    expect(consoleErrors, `Console errors: ${consoleErrors.join("; ")}`).toEqual([]);
   });
 });

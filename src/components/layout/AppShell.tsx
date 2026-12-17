@@ -8,11 +8,13 @@ import {
   Award,
   BookOpen,
   Calculator,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
   Cpu,
   FileCode2,
+  FolderGit2,
   Gauge,
   GraduationCap,
   HelpCircle,
@@ -45,30 +47,35 @@ interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   group: string;
+  description?: string;
   flag?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "Home", icon: Home, group: "Core" },
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Core" },
-  { href: "/academy", label: "Learning Academy", icon: GraduationCap, group: "Learn", flag: "academy" },
-  { href: "/interview", label: "Interview Prep", icon: Award, group: "Learn" },
-  { href: "/calculators/clock", label: "Clock & Frequency Lab", icon: Activity, group: "Calculators" },
-  { href: "/calculators/electronics", label: "Electronics Calculators", icon: Zap, group: "Calculators" },
-  { href: "/calculators/math-units", label: "Math & Unit Converter", icon: Scale, group: "Calculators" },
-  { href: "/calculators", label: "All Calculators", icon: Calculator, group: "Calculators" },
-  { href: "/labs/digital", label: "Digital Electronics Lab", icon: Cpu, group: "Laboratories" },
-  { href: "/labs/sdc", label: "SDC Constraint Studio", icon: Terminal, group: "Laboratories", flag: "sdcStudio" },
-  { href: "/labs/sta", label: "STA Timing Lab", icon: Gauge, group: "Laboratories", flag: "staLab" },
-  { href: "/labs/cmos", label: "CMOS & Semiconductor", icon: Sparkles, group: "Laboratories" },
-  { href: "/labs/physical", label: "Physical Design Lab", icon: Layers, group: "Laboratories", flag: "physicalDesign" },
-  { href: "/labs/rtl", label: "RTL & Verification", icon: Code2, group: "Studio" },
-  { href: "/labs/waveform", label: "Waveform Viewer", icon: Activity, group: "Studio" },
-  { href: "/labs/workflow", label: "RTL-to-GDSII Flow", icon: Workflow, group: "Studio" },
-  { href: "/playground", label: "Coding Playground", icon: Code2, group: "Studio", flag: "playground" },
-  { href: "/files", label: "File Explorer", icon: FileCode2, group: "Studio" },
-  { href: "/settings", label: "User Control Centre", icon: Settings, group: "System" },
-  { href: "/admin", label: "Admin Console", icon: ShieldCheck, group: "System" },
+  { href: "/", label: "Home", icon: Home, group: "Primary", description: "Overview & 10-step beginner roadmap" },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Primary", description: "Personal learning & EDA summary" },
+  { href: "/academy", label: "Learning Academy", icon: GraduationCap, group: "Primary", description: "16 zero-to-engineer guided lessons", flag: "academy" },
+
+  { href: "/calculators", label: "All Calculators", icon: Calculator, group: "Engineering Calculators", description: "Browse every engineering formula" },
+  { href: "/calculators/clock", label: "Clock & Frequency Lab", icon: Activity, group: "Engineering Calculators", description: "Period, frequency, duty cycle & oscilloscope" },
+  { href: "/calculators/electronics", label: "Electronics Calculators", icon: Zap, group: "Engineering Calculators", description: "Ohm's Law, RC/RL filters, dividers & SNR" },
+  { href: "/calculators/math-units", label: "Math & Unit Converter", icon: Scale, group: "Engineering Calculators", description: "Engineering units (fs to THz) & math" },
+
+  { href: "/labs/digital", label: "Digital Electronics Lab", icon: Cpu, group: "VLSI Laboratories", description: "Logic gates, K-maps & circuit builder" },
+  { href: "/labs/cmos", label: "CMOS & Semiconductor", icon: Sparkles, group: "VLSI Laboratories", description: "Transistors, switching power & delay" },
+  { href: "/labs/sdc", label: "SDC Constraint Studio", icon: Terminal, group: "VLSI Laboratories", description: "Timing constraints & real OpenSTA", flag: "sdcStudio" },
+  { href: "/labs/sta", label: "STA Timing Lab", icon: Gauge, group: "VLSI Laboratories", description: "Setup, hold, slack & timing paths", flag: "staLab" },
+  { href: "/labs/physical", label: "Physical Design Lab", icon: Layers, group: "VLSI Laboratories", description: "Floorplanning, area & wire RC", flag: "physicalDesign" },
+  { href: "/labs/rtl", label: "RTL & Verification", icon: Code2, group: "VLSI Laboratories", description: "Verilog & UVM interactive examples" },
+  { href: "/labs/waveform", label: "Waveform Viewer", icon: Activity, group: "VLSI Laboratories", description: "Inspect VCD signal traces" },
+  { href: "/files", label: "File Explorer", icon: FileCode2, group: "VLSI Laboratories", description: "Inspect .v, .sdc, .lib, .def & .gds files" },
+
+  { href: "/playground", label: "Coding Playground", icon: Code2, group: "Workspaces", description: "Run Verilog, Tcl, Python, C, C++ & more", flag: "playground" },
+  { href: "/labs/workflow", label: "Code-to-Chip Studio", icon: Workflow, group: "Workspaces", description: "Complete Verilog-to-GDSII flow" },
+  { href: "/projects", label: "My Projects", icon: FolderGit2, group: "Workspaces", description: "Saved code, chips & progress" },
+  { href: "/interview", label: "Interview Preparation", icon: Award, group: "Workspaces", description: "VLSI fresher & STA mock questions" },
+  { href: "/settings", label: "Settings", icon: Settings, group: "Workspaces", description: "Theme, editor & SQLite account data" },
+  { href: "/admin", label: "Admin Console", icon: ShieldCheck, group: "System", description: "Manage modules & announcements" },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -76,7 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const {
     user,
-    setUser,
+    completeAuth,
     logoutUser,
     settings,
     updateSettings,
@@ -91,6 +98,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [collapsed, setCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(256);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    "Engineering Calculators": true,
+    "VLSI Laboratories": true,
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -239,42 +250,102 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
-            {["Core", "Learn", "Calculators", "Laboratories", "Studio", "System"].map((group) => {
+          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-3">
+            {/* Top Primary Navigation: Home, Dashboard, Learning Academy */}
+            <div className="space-y-0.5">
+              {visibleNav
+                .filter((i) => i.group === "Primary")
+                .map((item) => {
+                  const active = pathname === item.href;
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={item.description || item.label}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
+                        active
+                          ? "bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  );
+                })}
+            </div>
+
+            {/* Expandable Categories: Engineering Calculators & VLSI Laboratories */}
+            {["Engineering Calculators", "VLSI Laboratories"].map((group) => {
               const items = visibleNav.filter((i) => i.group === group);
               if (items.length === 0) return null;
+              const isOpen = openGroups[group] !== false;
               return (
-                <div key={group}>
+                <div key={group} className="pt-1 border-t border-[var(--border-subtle)]">
                   {!collapsed && (
-                    <div className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      {group}
+                    <button
+                      onClick={() => setOpenGroups((g) => ({ ...g, [group]: !isOpen }))}
+                      className="flex w-full items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <span>{group}</span>
+                      {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                    </button>
+                  )}
+                  {(collapsed || isOpen) && (
+                    <div className="mt-1 space-y-0.5">
+                      {items.map((item) => {
+                        const active = pathname === item.href;
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            title={item.description || item.label}
+                            className={cn(
+                              "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
+                              active
+                                ? "bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
+                            )}
+                          >
+                            <Icon className="h-3.5 w-3.5 shrink-0" />
+                            {!collapsed && <span className="truncate">{item.label}</span>}
+                          </Link>
+                        );
+                      })}
                     </div>
                   )}
-                  <div className="space-y-0.5">
-                    {items.map((item) => {
-                      const active = pathname === item.href;
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          title={item.label}
-                          className={cn(
-                            "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
-                            active
-                              ? "bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
-                          )}
-                        >
-                          <Icon className="h-4 w-4 shrink-0" />
-                          {!collapsed && <span className="truncate">{item.label}</span>}
-                        </Link>
-                      );
-                    })}
-                  </div>
                 </div>
               );
             })}
+
+            {/* Core Workspaces: Coding Playground, Code-to-Chip Studio, My Projects, Interview Prep, Settings */}
+            <div className="pt-1 border-t border-[var(--border-subtle)] space-y-0.5">
+              {visibleNav
+                .filter((i) => i.group === "Workspaces" || i.group === "System")
+                .map((item) => {
+                  const active = pathname === item.href;
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={item.description || item.label}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
+                        active
+                          ? "bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  );
+                })}
+            </div>
           </nav>
 
           {!collapsed && (
@@ -516,7 +587,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setAuthError(data.error || "Authentication failed.");
                   return;
                 }
-                setUser(data.user);
+                await completeAuth(data.user, authMode === "register");
                 setAuthModalOpen(false);
               }}
               className="space-y-3 text-xs"

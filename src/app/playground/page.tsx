@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import Editor from "@monaco-editor/react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Editor, { type OnMount } from "@monaco-editor/react";
 import {
+  CheckCircle2,
   Download,
   FilePlus2,
   Play,
@@ -78,7 +80,7 @@ set_input_delay -clock sys_clk -max 0.4 [get_ports data_in]`,
     id: "f-python",
     name: "sta_check.py",
     language: "python",
-    code: `# Genuine browser Python via Pyodide WebAssembly (or backend Python)
+    code: `# Executed on Docker Python 3 (-I isolated) or Pyodide WASM in browser
 period_ns = 2.0
 t_cq = 0.22
 t_comb = 1.45
@@ -97,6 +99,52 @@ int main() {
     return 0;
 }`,
   },
+  {
+    id: "f-cpp",
+    name: "wire_cap.cpp",
+    language: "cpp",
+    code: `#include <iostream>
+int main() {
+    double c_per_um_ff = 0.2;
+    double length_um = 250.0;
+    std::cout << "Total wire capacitance = " << (c_per_um_ff * length_um) << " fF\\n";
+    return 0;
+}`,
+  },
+  {
+    id: "f-sv",
+    name: "parity_sv.sv",
+    language: "systemverilog",
+    code: `module parity_check (
+  input  logic [3:0] data_in,
+  output logic       parity_bit
+);
+  assign parity_bit = ^data_in;
+endmodule`,
+  },
+  {
+    id: "f-vhdl",
+    name: "inv_gate.vhd",
+    language: "vhdl",
+    code: `library ieee;
+use ieee.std_logic_1164.all;
+
+entity inv_gate is
+  port (a : in std_logic; y : out std_logic);
+end entity;
+
+architecture rtl of inv_gate is
+begin
+  y <= not a;
+end architecture;`,
+  },
+  {
+    id: "f-sh",
+    name: "list_check.sh",
+    language: "shell",
+    code: `echo "SiliconLab isolated sandbox check"
+ls -la`,
+  },
 ];
 
 const MONACO_LANG_MAP: Record<LangId, string> = {
@@ -111,15 +159,51 @@ const MONACO_LANG_MAP: Record<LangId, string> = {
   shell: "shell",
 };
 
-export default function CodingPlaygroundPage() {
-  const { settings, saveProject, setRecentSimResult } = useAppStore();
+function PlaygroundContent() {
+  const searchParams = useSearchParams();
+  const { user, settings, savedProjects, saveProject, recordExecution, setRecentSimResult } = useAppStore();
   const [files, setFiles] = useState<PlaygroundFile[]>(DEFAULT_FILES);
   const [activeId, setActiveId] = useState<string>(DEFAULT_FILES[0].id);
-  const [consoleLines, setConsoleLines] = useState<string[]>(["Ready. Select a file and click Run."]);
+  const [consoleLines, setConsoleLines] = useState<string[]>([
+    "Ready. Select any language file, write code, and click 'Run Code' (or press Ctrl+Enter).",
+  ]);
   const [vcdOutput, setVcdOutput] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [engineBadge, setEngineBadge] = useState("Ready");
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Load requested saved project from My Projects (?load=filename) cleanly
+  useEffect(() => {
+    const loadName = searchParams.get("load");
+    if (!loadName) return;
+    const found = savedProjects.find((p) => p.name === loadName);
+    if (!found) return;
+    const safeLang = (
+      ["verilog", "systemverilog", "vhdl", "tcl", "sdc", "python", "c", "cpp", "shell"].includes(found.language)
+        ? found.language
+        : "verilog"
+    ) as LangId;
+    setFiles((prev) => {
+      const idx = prev.findIndex((f) => f.name === found.name);
+      if (idx !== -1) {
+        const updated = prev.map((f, i) => (i === idx ? { ...f, language: safeLang, code: found.code } : f));
+        setActiveId(updated[idx].id);
+        return updated;
+      }
+      const added: PlaygroundFile = {
+        id: `saved-${found.id}`,
+        name: found.name,
+        language: safeLang,
+        code: found.code,
+      };
+      setActiveId(added.id);
+      return [added, ...prev];
+    });
+  }, [searchParams, savedProjects]);
 
   const activeFile = files.find((f) => f.id === activeId) ?? files[0];
 
@@ -132,32 +216,45 @@ export default function CodingPlaygroundPage() {
     setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, code: val } : f)));
   };
 
-  const runCode = async () => {
+  const runCode = useCallback(async () => {
+    if (!activeFile.code.trim()) {
+      setEngineBadge("Empty Editor");
+      setConsoleLines(["[VALIDATION] Code editor is empty. Enter code or click Reset Workspace before running."]);
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setRunning(true);
-    setConsoleLines([`Executing ${activeFile.name} (${activeFile.language})...`]);
+    setConsoleLines([`Running ${activeFile.name} (${activeFile.language})...`]);
     setVcdOutput(null);
 
     try {
       if (activeFile.language === "verilog") {
-        // First check if backend Icarus Verilog worker is available; otherwise run genuine browser educational evaluator
         try {
           const resp = await fetch("/api/eda/execute", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ language: "verilog", code: activeFile.code, filename: activeFile.name }),
+            signal: controller.signal,
           });
           if (resp.ok) {
             const data = await resp.json();
             if (data.executedByBackend) {
-              setEngineBadge(data.engine);
-              setConsoleLines(data.stdout?.length ? data.stdout : ["(Completed with no stdout)"]);
+              setEngineBadge(data.engine || "Icarus Verilog");
+              const out = [...(data.stdout || []), ...(data.stderr || [])];
+              setConsoleLines(out.length ? out : ["Compilation/simulation finished with 0 console messages."]);
               if (data.vcd) setVcdOutput(data.vcd);
-              setRecentSimResult(`${activeFile.name} ran on ${data.engine}`);
+              const summary = `${activeFile.name} ran cleanly on ${data.engine}`;
+              setRecentSimResult(summary);
+              void recordExecution({ tool: "playground", language: "verilog", summary, success: Boolean(data.success) });
               return;
             }
           }
-        } catch {
-          // fall through to browser educational Verilog engine
+        } catch (err) {
+          if ((err as Error).name === "AbortError") throw err;
         }
 
         const sim = runEducationalVerilog(activeFile.code);
@@ -166,11 +263,35 @@ export default function CodingPlaygroundPage() {
         if (sim.errors.length) lines.push(...sim.errors.map((e) => `[ERROR] ${e}`));
         if (sim.warnings.length) lines.push(...sim.warnings.map((w) => `[WARN] ${w}`));
         if (sim.stdout.length) lines.push(...sim.stdout);
-        else if (sim.success) lines.push("Simulation finished (0 $display messages). Inspect generated VCD waveform below.");
+        else if (sim.success) lines.push("Simulation finished (0 $display messages). Inspect VCD waveform below.");
         setConsoleLines(lines);
         if (sim.vcdText) setVcdOutput(sim.vcdText);
-        setRecentSimResult(`${activeFile.name}: ${sim.parsedModules.map((m) => m.name).join(", ")} simulated`);
+        const summary = `${activeFile.name}: ${sim.parsedModules.map((m) => m.name).join(", ") || "module"} simulated`;
+        setRecentSimResult(summary);
+        void recordExecution({ tool: "playground", language: "verilog", summary, success: sim.success });
       } else if (activeFile.language === "tcl") {
+        // Prefer isolated Docker tclsh when available; fall back cleanly to browser Tcl subset
+        try {
+          const resp = await fetch("/api/eda/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ language: "tcl", code: activeFile.code, filename: activeFile.name }),
+            signal: controller.signal,
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.executedByBackend) {
+              setEngineBadge(data.engine || "tclsh");
+              const out = [...(data.stdout || []), ...(data.stderr || [])];
+              setConsoleLines(out.length ? out : ["Tcl script finished cleanly."]);
+              void recordExecution({ tool: "playground", language: "tcl", summary: `${activeFile.name} on tclsh`, success: Boolean(data.success) });
+              return;
+            }
+          }
+        } catch (err) {
+          if ((err as Error).name === "AbortError") throw err;
+        }
+
         const res = runTclSubset(activeFile.code);
         setEngineBadge(res.engineLabel);
         setConsoleLines(
@@ -180,19 +301,52 @@ export default function CodingPlaygroundPage() {
               : ["Tcl script completed (0 puts outputs)."]
             : res.errors.map((e) => `[ERROR] ${e}`)
         );
-        setRecentSimResult(`${activeFile.name} Tcl executed (${res.stdout.length} lines)`);
+        void recordExecution({
+          tool: "playground",
+          language: "tcl",
+          summary: `${activeFile.name} (${res.stdout.length} lines)`,
+          success: res.success,
+        });
       } else if (activeFile.language === "sdc") {
         const res = parseSdc(activeFile.code);
         setEngineBadge("SiliconLab SDC Constraint Analyzer");
         setConsoleLines([
-          `Parsed ${res.commandsFound.length} commands, ${res.clocks.length} clock(s).`,
-          ...res.clocks.map((c) => `Clock '${c.name}': T=${c.periodNs} ns (${c.frequencyMHz.toFixed(2)} MHz)`),
+          `Parsed ${res.commandsFound.length} commands, ${res.clocks.length} effective clock(s).`,
+          ...res.clocks.map((c) => `Clock '${c.name}': T=${c.periodNs} ns (${c.frequencyMHz} MHz)`),
           ...res.diagnostics.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+          "Tip: Open SDC Constraint Studio (/labs/sdc) to verify against a hardware design with real OpenSTA.",
         ]);
+        void recordExecution({ tool: "playground", language: "sdc", summary: `${activeFile.name} parsed`, success: res.valid });
       } else if (activeFile.language === "python") {
-        setEngineBadge("Pyodide Browser Python / Backend Check");
-        // Try genuine browser Pyodide if available on window
-        const win = window as unknown as { loadPyodide?: () => Promise<{ runPythonAsync: (s: string) => Promise<unknown>; setStdout: (cb: { batched: (s: string) => void }) => void }> };
+        // First try isolated Docker Python 3 (works completely offline!); if unreachable, try Pyodide WASM
+        try {
+          const resp = await fetch("/api/eda/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ language: "python", code: activeFile.code, filename: activeFile.name }),
+            signal: controller.signal,
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.executedByBackend) {
+              setEngineBadge(data.engine || "Python 3 (-I isolated)");
+              const out = [...(data.stdout || []), ...(data.stderr || [])];
+              setConsoleLines(out.length ? out : ["Python finished cleanly (no stdout)."]);
+              void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} ran cleanly`, success: Boolean(data.success) });
+              return;
+            }
+          }
+        } catch (err) {
+          if ((err as Error).name === "AbortError") throw err;
+        }
+
+        setEngineBadge("Pyodide Browser Python");
+        const win = window as unknown as {
+          loadPyodide?: () => Promise<{
+            runPythonAsync: (s: string) => Promise<unknown>;
+            setStdout: (cb: { batched: (s: string) => void }) => void;
+          }>;
+        };
         if (!win.loadPyodide) {
           await new Promise<void>((resolve, reject) => {
             const script = document.createElement("script");
@@ -209,35 +363,82 @@ export default function CodingPlaygroundPage() {
           await py.runPythonAsync(activeFile.code);
           setEngineBadge("Pyodide v0.27 WebAssembly Python");
           setConsoleLines(out.length ? out : ["Python executed cleanly (no stdout)."]);
+          void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} on Pyodide`, success: true });
         } else {
           setConsoleLines([
-            "[UNAVAILABLE] Pyodide CDN could not be reached offline and backend Python worker is not connected.",
-            "Connect to the internet for Pyodide WebAssembly execution or run `docker compose up` for backend execution.",
+            "[UNAVAILABLE] Neither Docker Python worker nor Pyodide CDN could be reached.",
+            "Start the Docker EDA worker (`docker compose up -d`) for offline sandboxed Python execution.",
           ]);
         }
       } else {
-        // SystemVerilog, VHDL, C, C++, Shell require isolated backend container
         const resp = await fetch("/api/eda/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ language: activeFile.language, code: activeFile.code, filename: activeFile.name }),
+          signal: controller.signal,
         });
         const data = await resp.json();
         setEngineBadge(data.engine || "Isolated Execution Backend");
         if (data.executedByBackend) {
-          setConsoleLines([...(data.stdout || []), ...(data.stderr || [])]);
+          const out = [...(data.stdout || []), ...(data.stderr || [])];
+          setConsoleLines(out.length ? out : ["Execution finished with exit status 0."]);
+          void recordExecution({
+            tool: "playground",
+            language: activeFile.language,
+            summary: `${activeFile.name} on ${data.engine}`,
+            success: Boolean(data.success),
+          });
         } else {
           setConsoleLines([
             `[BACKEND REQUIRED] ${data.message}`,
-            "SiliconLab never simulates C/C++/VHDL/SystemVerilog/Shell with fake outputs. Start the Docker worker (`docker compose up`) to run this language in a non-root isolated sandbox.",
+            "SiliconLab never fakes C/C++/VHDL/SystemVerilog/Shell outputs. Connect the Docker execution worker.",
           ]);
         }
       }
     } catch (err) {
-      setConsoleLines([`[ERROR] ${err instanceof Error ? err.message : String(err)}`]);
+      if ((err as Error).name === "AbortError") {
+        setEngineBadge("Stopped");
+        setConsoleLines((prev) => [...prev, "[STOPPED] Execution cancelled cleanly by user."]);
+      } else {
+        setEngineBadge("Error");
+        setConsoleLines([`[ERROR] ${err instanceof Error ? err.message : String(err)}`]);
+      }
     } finally {
       setRunning(false);
+      abortRef.current = null;
     }
+  }, [activeFile, recordExecution, setRecentSimResult]);
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setEngineBadge("Stopped");
+  };
+
+  const handleClear = () => {
+    updateCode("");
+    setConsoleLines(["Editor and console cleared. Write code or click Reset to restore starter templates."]);
+    setVcdOutput(null);
+    setEngineBadge("Cleared");
+  };
+
+  const handleReset = () => {
+    setFiles(DEFAULT_FILES);
+    setActiveId(DEFAULT_FILES[0].id);
+    setConsoleLines(["Workspace reset to default engineering starter files."]);
+    setVcdOutput(null);
+    setEngineBadge("Ready");
+  };
+
+  const handleSave = async () => {
+    await saveProject({ name: activeFile.name, language: activeFile.language, code: activeFile.code });
+    setSaveNotice(
+      user
+        ? `Saved '${activeFile.name}' permanently to your SQLite account (${user.email}).`
+        : `Saved '${activeFile.name}' to temporary guest storage. Sign in to persist permanently in SQLite.`
+    );
+    setTimeout(() => setSaveNotice(null), 4000);
   };
 
   const addNewFile = () => {
@@ -268,11 +469,11 @@ export default function CodingPlaygroundPage() {
     setNewFileName("");
   };
 
-  const downloadProject = () => {
-    const blob = new Blob([JSON.stringify(files, null, 2)], { type: "application/json" });
+  const downloadActiveFile = () => {
+    const blob = new Blob([activeFile.code], { type: "text/plain" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "siliconlab-project.json";
+    a.download = activeFile.name;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -283,51 +484,70 @@ export default function CodingPlaygroundPage() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
-        const nf: PlaygroundFile = { id: `f-${Date.now()}`, name: file.name, language: "verilog", code: reader.result };
+        const ext = file.name.split(".").pop()?.toLowerCase();
+        const lang: LangId =
+          ext === "py" ? "python" : ext === "tcl" ? "tcl" : ext === "sdc" ? "sdc" : ext === "c" ? "c" : ext === "cpp" ? "cpp" : "verilog";
+        const nf: PlaygroundFile = { id: `f-${Date.now()}`, name: file.name, language: lang, code: reader.result };
         setFiles((prev) => [...prev, nf]);
         setActiveId(nf.id);
       }
     };
     reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  const handleMonacoMount: OnMount = (editor, monaco) => {
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      void runCode();
+    });
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <SectionHeader
         badge="Browser IDE & Execution Studio"
         title="SiliconLab Coding Playground"
-        subtitle="Multi-file Monaco IDE supporting Verilog, SystemVerilog, VHDL, Tcl, SDC, Python, C, C++ & Shell with genuine engines and honest backend diagnostics."
+        subtitle="Write and run Verilog, SystemVerilog, VHDL, Tcl, SDC, Python, C, C++ & Shell with real compiler and simulator output."
         actions={
-          <>
+          <div className="flex flex-wrap gap-1.5">
             <Button size="sm" variant="primary" onClick={runCode} disabled={running}>
-              <Play className="h-3.5 w-3.5" /> {running ? "Running..." : "Run / Compile"}
+              <Play className="h-3.5 w-3.5" /> {running ? "Running..." : "Run Code"}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setRunning(false)}>
+            <Button size="sm" variant="danger" onClick={handleStop} disabled={!running}>
               <Square className="h-3.5 w-3.5" /> Stop
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => saveProject({ name: activeFile.name, language: activeFile.language, code: activeFile.code })}
-            >
+            <Button size="sm" variant="outline" onClick={handleClear}>
+              <Trash2 className="h-3.5 w-3.5" /> Clear
+            </Button>
+            <Button size="sm" variant="outline" onClick={handleReset}>
+              <RotateCcw className="h-3.5 w-3.5" /> Reset
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleSave}>
               <Save className="h-3.5 w-3.5" /> Save
             </Button>
-            <Button size="sm" variant="outline" onClick={downloadProject}>
+            <Button size="sm" variant="outline" onClick={downloadActiveFile}>
               <Download className="h-3.5 w-3.5" /> Download
             </Button>
-            <label className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-xs hover:bg-[var(--bg-tertiary)] cursor-pointer">
+            <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
               <Upload className="h-3.5 w-3.5" /> Upload
-              <input type="file" onChange={uploadFile} className="hidden" />
-            </label>
-          </>
+            </Button>
+            <input ref={fileInputRef} type="file" onChange={uploadFile} className="hidden" />
+          </div>
         }
       />
+
+      {saveNotice && (
+        <Card className="border-[#22C55E]/40 bg-[#22C55E]/10 p-3 text-xs flex items-center gap-2 text-[#22C55E]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{saveNotice}</span>
+        </Card>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Project Explorer */}
         <Card className="lg:col-span-3 p-3 space-y-3">
           <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">Project Explorer</div>
-          <div className="space-y-1">
+          <div className="space-y-1 max-h-72 overflow-y-auto">
             {files.map((f) => (
               <div
                 key={f.id}
@@ -376,29 +596,26 @@ export default function CodingPlaygroundPage() {
                   prev.map((f) => (f.id === activeFile.id ? { ...f, language: e.target.value as LangId } : f))
                 )
               }
+              aria-label="Language Engine"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1.5"
             >
-              <option value="verilog">Verilog (Browser + Icarus)</option>
-              <option value="tcl">Tcl (Browser + tclsh)</option>
-              <option value="sdc">SDC (Parser + OpenSTA)</option>
-              <option value="python">Python (Pyodide WASM)</option>
-              <option value="systemverilog">SystemVerilog (Backend Verilator/Icarus)</option>
-              <option value="vhdl">VHDL (Backend GHDL)</option>
-              <option value="c">C (Backend GCC Sandbox)</option>
-              <option value="cpp">C++ (Backend G++ Sandbox)</option>
-              <option value="shell">Shell (Backend Sandbox)</option>
+              <option value="verilog">Verilog (Icarus Verilog / Browser)</option>
+              <option value="systemverilog">SystemVerilog (Verilator)</option>
+              <option value="vhdl">VHDL (GHDL)</option>
+              <option value="tcl">Tcl (tclsh / Browser)</option>
+              <option value="sdc">SDC Constraints</option>
+              <option value="python">Python (Docker Python3 / Pyodide)</option>
+              <option value="c">C (GCC Sandbox)</option>
+              <option value="cpp">C++ (G++ Sandbox)</option>
+              <option value="shell">Shell (Restricted Bash)</option>
             </select>
           </div>
-
-          <Button size="sm" variant="ghost" onClick={() => setFiles(DEFAULT_FILES)} className="w-full">
-            <RotateCcw className="h-3.5 w-3.5" /> Reset Workspace
-          </Button>
         </Card>
 
         {/* Monaco Editor + Output Terminal */}
-        <div className="lg:col-span-9 space-y-4">
+        <div className="lg:col-span-9 space-y-4 min-w-0">
           <Card className="p-0 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2 text-xs">
               <span className="font-mono-tech font-semibold">{activeFile.name}</span>
               <Badge variant="purple">
                 <Server className="h-3 w-3" /> {engineBadge}
@@ -411,6 +628,12 @@ export default function CodingPlaygroundPage() {
                 theme={settings.editorTheme}
                 value={activeFile.code}
                 onChange={updateCode}
+                onMount={handleMonacoMount}
+                loading={
+                  <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
+                    Loading Monaco Editor...
+                  </div>
+                }
                 options={{
                   fontSize: settings.editorFontSize,
                   minimap: { enabled: false },
@@ -423,8 +646,11 @@ export default function CodingPlaygroundPage() {
           </Card>
 
           <Card className="bg-[#0B0F19] border-slate-800 p-4">
-            <div className="mb-2 text-xs font-semibold text-[#38BDF8]">Output Console / Terminal</div>
-            <pre className="max-h-48 overflow-y-auto font-mono-tech text-xs text-slate-200 whitespace-pre-wrap">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#38BDF8]">Output Console / Terminal</span>
+              {running && <span className="text-[#22C55E] animate-pulse">Executing...</span>}
+            </div>
+            <pre className="max-h-56 overflow-y-auto font-mono-tech text-xs text-slate-200 whitespace-pre-wrap">
               {consoleLines.join("\n")}
             </pre>
           </Card>
@@ -438,5 +664,19 @@ export default function CodingPlaygroundPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function CodingPlaygroundPage() {
+  return (
+    <Suspense
+      fallback={
+        <Card className="p-6 text-xs text-[var(--text-muted)]">
+          Loading SiliconLab Coding Playground...
+        </Card>
+      }
+    >
+      <PlaygroundContent />
+    </Suspense>
   );
 }

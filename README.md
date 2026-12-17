@@ -12,6 +12,11 @@ SiliconLab is an English-only, beginner-friendly semiconductor and VLSI engineer
 - **Live Code-to-Chip Studio (`/labs/workflow`)**:
   - Separate `Run Simulation`, `Synthesize`, `Analyze Timing`, and `Generate Chip` buttons + 10-tab EDA workspace with real Yosys + OpenSTA + OpenROAD + KLayout (`Nangate45` PDK) via the Docker worker, plus YoWASP Yosys WebAssembly fallback.
   - 10 complete verified sample chip projects (Logic Gates through a 4-bit Mini CPU).
+- **Beginner-Friendly Navigation & My Projects (`/`, `/projects`)**:
+  - Clean sidebar with expandable **Engineering Calculators** and **VLSI Laboratories** sections, plain-English descriptions, **Continue Learning** progress card, and a clickable **10-Stage Beginner-to-Silicon Roadmap**.
+  - Dedicated **My Projects (`/projects`)** workspace backed by permanent SQLite tables (`users`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`) with persistent `.auth_secret` sessions across server & Docker restarts and strict multi-user privacy isolation.
+- **Coding Playground (`/playground`)**:
+  - Multi-file Monaco IDE supporting Verilog (Icarus Verilog / browser fallback), SystemVerilog (Verilator), VHDL (GHDL), Tcl (`tclsh` / browser), SDC, Python (Docker Python 3 / Pyodide), C (GCC), C++ (G++), and Shell (`bash -r`) with `Run Code`, `Stop` (AbortController), `Clear`, `Reset`, `Save`, `Download`, and `Upload`.
 - **Personalized Bento Dashboard (`/dashboard`)**:
   - Live clock waveform preview, float-free unit conversion (`1 ns = 1000 ps`), readable tool names, real EDA backend connection status, and recent chip design shortcuts.
 - **Zero-Knowledge Academy & Interactive Labs**:
