@@ -2,15 +2,38 @@ import base64
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 TIMEOUT_SECONDS = 20
 FLOW_TIMEOUT_SECONDS = 120
 MAX_OUTPUT_BYTES = 128_000
+
+_active_procs: Dict[str, subprocess.Popen[str]] = {}
+_proc_lock = threading.Lock()
+
+
+def cancel_job(job_id: str) -> bool:
+    clean_id = sanitize_identifier(job_id, "")
+    if not clean_id:
+        return False
+    with _proc_lock:
+        proc = _active_procs.get(clean_id)
+    if not proc:
+        return False
+    try:
+        if os.name == "posix":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+        return True
+    except Exception:
+        return False
 
 
 def _available(tool: str) -> bool:
@@ -39,20 +62,32 @@ def sanitize_identifier(name: str, default: str = "design") -> str:
     return clean[:48] or default
 
 
-def _posix_limits(cpu_sec: int):
+def _posix_limits(cpu_sec: int, mem_mb: int = 1024):
     if os.name != "posix":
         return None
     import resource
 
     def _apply():
-        # Cap CPU time and max single-file size (32 MB) per child execution
+        # Cap CPU time, max file size (32 MB), and virtual address space per child execution
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_sec, cpu_sec + 2))
         resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024))
+        if mem_mb > 0 and hasattr(resource, "RLIMIT_AS"):
+            limit_bytes = mem_mb * 1024 * 1024
+            try:
+                resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, limit_bytes))
+            except Exception:
+                pass
 
     return _apply
 
 
-def _run_cmd(cmd: List[str], cwd: Path, timeout: int = TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
+def _run_cmd(
+    cmd: List[str],
+    cwd: Path,
+    timeout: int = TIMEOUT_SECONDS,
+    job_id: Optional[str] = None,
+    mem_mb: int = 0,
+) -> subprocess.CompletedProcess[str]:
     env = {
         "PATH": os.environ.get(
             "PATH",
@@ -60,15 +95,37 @@ def _run_cmd(cmd: List[str], cwd: Path, timeout: int = TIMEOUT_SECONDS) -> subpr
         ),
         "HOME": str(cwd),
     }
-    return subprocess.run(
+    clean_job = sanitize_identifier(job_id, "") if job_id else None
+    proc = subprocess.Popen(
         cmd,
         cwd=str(cwd),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
         env=env,
-        preexec_fn=_posix_limits(timeout),
+        start_new_session=(os.name == "posix"),
+        preexec_fn=_posix_limits(timeout, mem_mb),
     )
+    if clean_job:
+        with _proc_lock:
+            _active_procs[clean_job] = proc
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name == "posix":
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            else:
+                proc.kill()
+        except Exception:
+            proc.kill()
+        proc.communicate()
+        raise
+    finally:
+        if clean_job:
+            with _proc_lock:
+                _active_procs.pop(clean_job, None)
 
 
 UNSAFE_SANDBOX_TCL_RE = re.compile(
@@ -82,7 +139,9 @@ UNSAFE_SHELL_RE = re.compile(
 )
 
 
-def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dict[str, Any]:
+def execute_sandboxed(
+    language: str, code: str, filename: str = "design", job_id: Optional[str] = None
+) -> Dict[str, Any]:
     lang = language.lower().strip()
     start = time.monotonic()
 
@@ -98,10 +157,10 @@ def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dic
                 src = workdir / "design.v"
                 vvp_out = workdir / "sim.vvp"
                 src.write_text(code, encoding="utf-8")
-                c_res = _run_cmd(["iverilog", "-g2012", "-o", str(vvp_out), str(src)], workdir)
+                c_res = _run_cmd(["iverilog", "-g2012", "-o", str(vvp_out), str(src)], workdir, job_id=job_id)
                 if c_res.returncode != 0:
                     return {"success": False, "engine": "Icarus Verilog", "stdout": [], "stderr": c_res.stderr.splitlines()}
-                r_res = _run_cmd(["vvp", str(vvp_out)], workdir)
+                r_res = _run_cmd(["vvp", str(vvp_out)], workdir, job_id=job_id)
                 vcd_content = None
                 for vcd_file in workdir.glob("*.vcd"):
                     vcd_content = vcd_file.read_text(encoding="utf-8", errors="replace")[:200_000]
@@ -177,7 +236,7 @@ def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dic
                     return {"success": False, "engine": "tclsh", "stdout": [], "stderr": ["tclsh not installed in worker"]}
                 src = workdir / "script.tcl"
                 src.write_text(code, encoding="utf-8")
-                res = _run_cmd(["tclsh", str(src)], workdir)
+                res = _run_cmd(["tclsh", str(src)], workdir, job_id=job_id, mem_mb=512)
                 return {"success": res.returncode == 0, "engine": "tclsh", "stdout": res.stdout.splitlines(), "stderr": res.stderr.splitlines()}
 
             if lang == "python":
@@ -186,7 +245,7 @@ def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dic
                     return {"success": False, "engine": "python3", "stdout": [], "stderr": ["python3 not installed"]}
                 src = workdir / "script.py"
                 src.write_text(code, encoding="utf-8")
-                res = _run_cmd([py_bin, "-I", str(src)], workdir)
+                res = _run_cmd([py_bin, "-I", str(src)], workdir, job_id=job_id, mem_mb=512)
                 return {"success": res.returncode == 0, "engine": "Python 3 (-I isolated)", "stdout": res.stdout[:MAX_OUTPUT_BYTES].splitlines(), "stderr": res.stderr.splitlines()}
 
             if lang in ("c", "cpp"):
@@ -197,13 +256,22 @@ def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dic
                 src = workdir / f"main.{ext}"
                 exe = workdir / "a.out"
                 src.write_text(code, encoding="utf-8")
-                c_res = _run_cmd([compiler, "-O2", "-Wall", str(src), "-o", str(exe)], workdir)
+                c_res = _run_cmd([compiler, "-O2", "-Wall", str(src), "-o", str(exe)], workdir, job_id=job_id, mem_mb=768)
                 if c_res.returncode != 0:
                     return {"success": False, "engine": compiler, "stdout": [], "stderr": c_res.stderr.splitlines()}
-                r_res = _run_cmd([str(exe)], workdir)
+                r_res = _run_cmd([str(exe)], workdir, job_id=job_id, mem_mb=512)
                 return {"success": r_res.returncode == 0, "engine": compiler, "stdout": r_res.stdout[:MAX_OUTPUT_BYTES].splitlines(), "stderr": r_res.stderr.splitlines()}
 
             if lang == "shell":
+                if os.environ.get("ALLOW_PUBLIC_SHELL", "true").lower() != "true":
+                    return {
+                        "success": False,
+                        "engine": "security",
+                        "stdout": [],
+                        "stderr": [
+                            "Interactive shell execution is disabled in hosted cloud mode because container sandboxing is restricted to VLSI EDA tools."
+                        ],
+                    }
                 if UNSAFE_SHELL_RE.search(code):
                     return {
                         "success": False,
@@ -215,7 +283,7 @@ def execute_sandboxed(language: str, code: str, filename: str = "design") -> Dic
                     return {"success": False, "engine": "bash", "stdout": [], "stderr": ["bash not installed"]}
                 src = workdir / "script.sh"
                 src.write_text(code, encoding="utf-8")
-                res = _run_cmd(["bash", "-r", str(src)], workdir)
+                res = _run_cmd(["bash", "-r", str(src)], workdir, job_id=job_id, mem_mb=512)
                 return {"success": res.returncode == 0, "engine": "Restricted bash (-r)", "stdout": res.stdout[:MAX_OUTPUT_BYTES].splitlines(), "stderr": res.stderr.splitlines()}
 
             return {"success": False, "engine": "unsupported", "stdout": [], "stderr": [f"Unsupported language: {language}"]}

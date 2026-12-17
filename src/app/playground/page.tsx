@@ -1,19 +1,28 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import Editor, { type OnMount } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
 import {
   CheckCircle2,
+  Copy,
   Download,
   FilePlus2,
+  FolderOpen,
+  Maximize2,
+  Minimize2,
   Play,
+  Redo2,
   RotateCcw,
   Save,
   Server,
   Square,
   Trash2,
+  Undo2,
   Upload,
+  Wand2,
 } from "lucide-react";
 import { runEducationalVerilog } from "@/engines/verilog-lite";
 import { runTclSubset } from "@/engines/tcl-lite";
@@ -164,6 +173,8 @@ function PlaygroundContent() {
   const { user, settings, savedProjects, saveProject, recordExecution, setRecentSimResult } = useAppStore();
   const [files, setFiles] = useState<PlaygroundFile[]>(DEFAULT_FILES);
   const [activeId, setActiveId] = useState<string>(DEFAULT_FILES[0].id);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
   const [consoleLines, setConsoleLines] = useState<string[]>([
     "Ready. Select any language file, write code, and click 'Run Code' (or press Ctrl+Enter).",
   ]);
@@ -172,11 +183,15 @@ function PlaygroundContent() {
   const [newFileName, setNewFileName] = useState("");
   const [engineBadge, setEngineBadge] = useState("Ready");
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
+  const [editorHeight, setEditorHeight] = useState(320);
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load requested saved project from My Projects (?load=filename) cleanly
   useEffect(() => {
     const loadName = searchParams.get("load");
     if (!loadName) return;
@@ -209,26 +224,36 @@ function PlaygroundContent() {
 
   useEffect(() => {
     setVcdOutput(null);
+    setUndoStack([]);
+    setRedoStack([]);
   }, [activeId]);
 
-  const updateCode = (val: string | undefined) => {
-    if (val === undefined) return;
-    setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, code: val } : f)));
-  };
+  const setFileCode = useCallback(
+    (nextCode: string, pushUndo = true) => {
+      if (pushUndo) {
+        setUndoStack((u) => [...u.slice(-24), activeFile.code]);
+        setRedoStack([]);
+      }
+      setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, code: nextCode } : f)));
+    },
+    [activeFile.id, activeFile.code]
+  );
 
   const runCode = useCallback(async () => {
     if (!activeFile.code.trim()) {
       setEngineBadge("Empty Editor");
-      setConsoleLines(["[VALIDATION] Code editor is empty. Enter code or click Reset Workspace before running."]);
+      setConsoleLines(["[VALIDATION] Code editor is empty. Enter code or click Reset to restore starter templates."]);
       return;
     }
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const jobId = `pg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    activeJobIdRef.current = jobId;
 
     setRunning(true);
-    setConsoleLines([`Running ${activeFile.name} (${activeFile.language})...`]);
+    setConsoleLines([`Running ${activeFile.name} (${activeFile.language}) [job=${jobId}]...`]);
     setVcdOutput(null);
 
     try {
@@ -237,13 +262,13 @@ function PlaygroundContent() {
           const resp = await fetch("/api/eda/execute", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "verilog", code: activeFile.code, filename: activeFile.name }),
+            body: JSON.stringify({ language: "verilog", code: activeFile.code, filename: activeFile.name, jobId }),
             signal: controller.signal,
           });
           if (resp.ok) {
             const data = await resp.json();
             if (data.executedByBackend) {
-              setEngineBadge(data.engine || "Icarus Verilog");
+              setEngineBadge(`Docker Backend (${data.engine || "Icarus Verilog"})`);
               const out = [...(data.stdout || []), ...(data.stderr || [])];
               setConsoleLines(out.length ? out : ["Compilation/simulation finished with 0 console messages."]);
               if (data.vcd) setVcdOutput(data.vcd);
@@ -258,7 +283,7 @@ function PlaygroundContent() {
         }
 
         const sim = runEducationalVerilog(activeFile.code);
-        setEngineBadge(sim.engineLabel);
+        setEngineBadge(`Browser Fallback (${sim.engineLabel})`);
         const lines: string[] = [];
         if (sim.errors.length) lines.push(...sim.errors.map((e) => `[ERROR] ${e}`));
         if (sim.warnings.length) lines.push(...sim.warnings.map((w) => `[WARN] ${w}`));
@@ -270,18 +295,17 @@ function PlaygroundContent() {
         setRecentSimResult(summary);
         void recordExecution({ tool: "playground", language: "verilog", summary, success: sim.success });
       } else if (activeFile.language === "tcl") {
-        // Prefer isolated Docker tclsh when available; fall back cleanly to browser Tcl subset
         try {
           const resp = await fetch("/api/eda/execute", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "tcl", code: activeFile.code, filename: activeFile.name }),
+            body: JSON.stringify({ language: "tcl", code: activeFile.code, filename: activeFile.name, jobId }),
             signal: controller.signal,
           });
           if (resp.ok) {
             const data = await resp.json();
             if (data.executedByBackend) {
-              setEngineBadge(data.engine || "tclsh");
+              setEngineBadge(`Docker Backend (${data.engine || "tclsh"})`);
               const out = [...(data.stdout || []), ...(data.stderr || [])];
               setConsoleLines(out.length ? out : ["Tcl script finished cleanly."]);
               void recordExecution({ tool: "playground", language: "tcl", summary: `${activeFile.name} on tclsh`, success: Boolean(data.success) });
@@ -293,7 +317,7 @@ function PlaygroundContent() {
         }
 
         const res = runTclSubset(activeFile.code);
-        setEngineBadge(res.engineLabel);
+        setEngineBadge(`Browser Fallback (${res.engineLabel})`);
         setConsoleLines(
           res.success
             ? res.stdout.length
@@ -309,7 +333,7 @@ function PlaygroundContent() {
         });
       } else if (activeFile.language === "sdc") {
         const res = parseSdc(activeFile.code);
-        setEngineBadge("SiliconLab SDC Constraint Analyzer");
+        setEngineBadge("Browser Fallback (SiliconLab SDC Parser)");
         setConsoleLines([
           `Parsed ${res.commandsFound.length} commands, ${res.clocks.length} effective clock(s).`,
           ...res.clocks.map((c) => `Clock '${c.name}': T=${c.periodNs} ns (${c.frequencyMHz} MHz)`),
@@ -318,18 +342,17 @@ function PlaygroundContent() {
         ]);
         void recordExecution({ tool: "playground", language: "sdc", summary: `${activeFile.name} parsed`, success: res.valid });
       } else if (activeFile.language === "python") {
-        // First try isolated Docker Python 3 (works completely offline!); if unreachable, try Pyodide WASM
         try {
           const resp = await fetch("/api/eda/execute", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "python", code: activeFile.code, filename: activeFile.name }),
+            body: JSON.stringify({ language: "python", code: activeFile.code, filename: activeFile.name, jobId }),
             signal: controller.signal,
           });
           if (resp.ok) {
             const data = await resp.json();
             if (data.executedByBackend) {
-              setEngineBadge(data.engine || "Python 3 (-I isolated)");
+              setEngineBadge(`Docker Backend (${data.engine || "Python 3"})`);
               const out = [...(data.stdout || []), ...(data.stderr || [])];
               setConsoleLines(out.length ? out : ["Python finished cleanly (no stdout)."]);
               void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} ran cleanly`, success: Boolean(data.success) });
@@ -340,7 +363,7 @@ function PlaygroundContent() {
           if ((err as Error).name === "AbortError") throw err;
         }
 
-        setEngineBadge("Pyodide Browser Python");
+        setEngineBadge("Browser Fallback (Pyodide WASM)");
         const win = window as unknown as {
           loadPyodide?: () => Promise<{
             runPythonAsync: (s: string) => Promise<unknown>;
@@ -361,24 +384,26 @@ function PlaygroundContent() {
           const out: string[] = [];
           py.setStdout({ batched: (line: string) => out.push(line) });
           await py.runPythonAsync(activeFile.code);
-          setEngineBadge("Pyodide v0.27 WebAssembly Python");
+          setEngineBadge("Browser Fallback (Pyodide v0.27 WASM)");
           setConsoleLines(out.length ? out : ["Python executed cleanly (no stdout)."]);
           void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} on Pyodide`, success: true });
         } else {
           setConsoleLines([
             "[UNAVAILABLE] Neither Docker Python worker nor Pyodide CDN could be reached.",
-            "Start the Docker EDA worker (`docker compose up -d`) for offline sandboxed Python execution.",
+            "Start the Docker EDA worker (`docker compose up -d`) for sandboxed Python execution.",
           ]);
         }
       } else {
         const resp = await fetch("/api/eda/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ language: activeFile.language, code: activeFile.code, filename: activeFile.name }),
+          body: JSON.stringify({ language: activeFile.language, code: activeFile.code, filename: activeFile.name, jobId }),
           signal: controller.signal,
         });
         const data = await resp.json();
-        setEngineBadge(data.engine || "Isolated Execution Backend");
+        setEngineBadge(
+          data.executedByBackend ? `Docker Backend (${data.engine})` : data.engine || "Backend Unavailable"
+        );
         if (data.executedByBackend) {
           const out = [...(data.stdout || []), ...(data.stderr || [])];
           setConsoleLines(out.length ? out : ["Execution finished with exit status 0."]);
@@ -391,14 +416,14 @@ function PlaygroundContent() {
         } else {
           setConsoleLines([
             `[BACKEND REQUIRED] ${data.message}`,
-            "SiliconLab never fakes C/C++/VHDL/SystemVerilog/Shell outputs. Connect the Docker execution worker.",
+            "SiliconLab never simulates C/C++/VHDL/SystemVerilog/Shell outputs. Connect the Docker execution worker.",
           ]);
         }
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") {
         setEngineBadge("Stopped");
-        setConsoleLines((prev) => [...prev, "[STOPPED] Execution cancelled cleanly by user."]);
+        setConsoleLines((prev) => [...prev, "[STOPPED] Execution and backend process terminated."]);
       } else {
         setEngineBadge("Error");
         setConsoleLines([`[ERROR] ${err instanceof Error ? err.message : String(err)}`]);
@@ -406,18 +431,37 @@ function PlaygroundContent() {
     } finally {
       setRunning(false);
       abortRef.current = null;
+      activeJobIdRef.current = null;
     }
   }, [activeFile, recordExecution, setRecentSimResult]);
 
-  const handleStop = () => {
+  const handleStop = async () => {
+    const jobToKill = activeJobIdRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
+    activeJobIdRef.current = null;
     setRunning(false);
     setEngineBadge("Stopped");
+    if (jobToKill) {
+      await fetch("/api/eda/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId: jobToKill }),
+      }).catch(() => null);
+    }
+  };
+
+  const handleFormat = () => {
+    const formatted = activeFile.code
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s+$/g, ""))
+      .join("\n")
+      .trimEnd() + "\n";
+    setFileCode(formatted);
   };
 
   const handleClear = () => {
-    updateCode("");
+    setFileCode("");
     setConsoleLines(["Editor and console cleared. Write code or click Reset to restore starter templates."]);
     setVcdOutput(null);
     setEngineBadge("Cleared");
@@ -439,6 +483,16 @@ function PlaygroundContent() {
         : `Saved '${activeFile.name}' to temporary guest storage. Sign in to persist permanently in SQLite.`
     );
     setTimeout(() => setSaveNotice(null), 4000);
+  };
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(activeFile.code);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // ignore headless clipboard refusal
+    }
   };
 
   const addNewFile = () => {
@@ -497,41 +551,41 @@ function PlaygroundContent() {
   };
 
   const handleMonacoMount: OnMount = (editor, monaco) => {
+    editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
       void runCode();
     });
   };
 
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = editorHeight;
+    const onMove = (ev: MouseEvent) => setEditorHeight(Math.max(200, Math.min(620, startH + (ev.clientY - startY))));
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
-    <div className="space-y-5">
+    <div className={`space-y-4 ${fullScreen ? "fixed inset-2 z-50 overflow-y-auto rounded-2xl bg-[var(--bg-primary)] p-4 shadow-2xl border border-[#38BDF8]" : ""}`}>
       <SectionHeader
-        badge="Browser IDE & Execution Studio"
+        badge="Full-Width Coding Playground"
         title="SiliconLab Coding Playground"
-        subtitle="Write and run Verilog, SystemVerilog, VHDL, Tcl, SDC, Python, C, C++ & Shell with real compiler and simulator output."
+        subtitle="Write and run Verilog, SystemVerilog, VHDL, Tcl, SDC, Python, C, C++ & Shell with real Docker compilers or honest browser fallbacks."
         actions={
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="primary" onClick={runCode} disabled={running}>
-              <Play className="h-3.5 w-3.5" /> {running ? "Running..." : "Run Code"}
+            <Link href="/projects">
+              <Button size="sm" variant="outline">
+                <FolderOpen className="h-3.5 w-3.5" /> Open Saved
+              </Button>
+            </Link>
+            <Button size="sm" variant="outline" onClick={() => setFullScreen((f) => !f)} title="Toggle Fullscreen">
+              {fullScreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </Button>
-            <Button size="sm" variant="danger" onClick={handleStop} disabled={!running}>
-              <Square className="h-3.5 w-3.5" /> Stop
-            </Button>
-            <Button size="sm" variant="outline" onClick={handleClear}>
-              <Trash2 className="h-3.5 w-3.5" /> Clear
-            </Button>
-            <Button size="sm" variant="outline" onClick={handleReset}>
-              <RotateCcw className="h-3.5 w-3.5" /> Reset
-            </Button>
-            <Button size="sm" variant="secondary" onClick={handleSave}>
-              <Save className="h-3.5 w-3.5" /> Save
-            </Button>
-            <Button size="sm" variant="outline" onClick={downloadActiveFile}>
-              <Download className="h-3.5 w-3.5" /> Download
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
-              <Upload className="h-3.5 w-3.5" /> Upload
-            </Button>
-            <input ref={fileInputRef} type="file" onChange={uploadFile} className="hidden" />
           </div>
         }
       />
@@ -543,20 +597,21 @@ function PlaygroundContent() {
         </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Project Explorer */}
-        <Card className="lg:col-span-3 p-3 space-y-3">
-          <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">Project Explorer</div>
-          <div className="space-y-1 max-h-72 overflow-y-auto">
+      {/* Compact Top File Tabs & Engine Bar */}
+      <Card className="p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {files.map((f) => (
               <div
                 key={f.id}
-                className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs cursor-pointer ${
-                  f.id === activeId ? "bg-[#38BDF8]/15 text-[#38BDF8]" : "hover:bg-[var(--bg-tertiary)]"
-                }`}
                 onClick={() => setActiveId(f.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono-tech cursor-pointer ${
+                  f.id === activeId
+                    ? "border-[#38BDF8] bg-[#38BDF8]/15 text-[#38BDF8] font-semibold"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
               >
-                <span className="font-mono-tech truncate">{f.name}</span>
+                <span>{f.name}</span>
                 {files.length > 1 && (
                   <button
                     onClick={(e) => {
@@ -575,20 +630,16 @@ function PlaygroundContent() {
             ))}
           </div>
 
-          <div className="pt-2 border-t border-[var(--border-subtle)] flex gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <input
               value={newFileName}
               onChange={(e) => setNewFileName(e.target.value)}
               placeholder="new_mod.v"
-              className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1 text-xs font-mono-tech"
+              className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1 text-xs font-mono-tech"
             />
             <Button size="sm" variant="secondary" onClick={addNewFile} title="Create file">
               <FilePlus2 className="h-3.5 w-3.5" />
             </Button>
-          </div>
-
-          <div className="space-y-1 pt-2 border-t border-[var(--border-subtle)] text-xs">
-            <label className="text-[var(--text-muted)]">Language Engine</label>
             <select
               value={activeFile.language}
               onChange={(e) =>
@@ -597,65 +648,133 @@ function PlaygroundContent() {
                 )
               }
               aria-label="Language Engine"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1.5"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1 text-xs"
             >
-              <option value="verilog">Verilog (Icarus Verilog / Browser)</option>
+              <option value="verilog">Verilog (Icarus / Browser)</option>
               <option value="systemverilog">SystemVerilog (Verilator)</option>
               <option value="vhdl">VHDL (GHDL)</option>
               <option value="tcl">Tcl (tclsh / Browser)</option>
               <option value="sdc">SDC Constraints</option>
-              <option value="python">Python (Docker Python3 / Pyodide)</option>
-              <option value="c">C (GCC Sandbox)</option>
-              <option value="cpp">C++ (G++ Sandbox)</option>
+              <option value="python">Python (Docker / Pyodide)</option>
+              <option value="c">C (GCC)</option>
+              <option value="cpp">C++ (G++)</option>
               <option value="shell">Shell (Restricted Bash)</option>
             </select>
           </div>
-        </Card>
-
-        {/* Monaco Editor + Output Terminal */}
-        <div className="lg:col-span-9 space-y-4 min-w-0">
-          <Card className="p-0 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2 text-xs">
-              <span className="font-mono-tech font-semibold">{activeFile.name}</span>
-              <Badge variant="purple">
-                <Server className="h-3 w-3" /> {engineBadge}
-              </Badge>
-            </div>
-            <div className="h-[340px]">
-              <Editor
-                height="100%"
-                language={MONACO_LANG_MAP[activeFile.language]}
-                theme={settings.editorTheme}
-                value={activeFile.code}
-                onChange={updateCode}
-                onMount={handleMonacoMount}
-                loading={
-                  <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
-                    Loading Monaco Editor...
-                  </div>
-                }
-                options={{
-                  fontSize: settings.editorFontSize,
-                  minimap: { enabled: false },
-                  automaticLayout: true,
-                  wordWrap: "on",
-                  tabSize: 2,
-                }}
-              />
-            </div>
-          </Card>
-
-          <Card className="bg-[#0B0F19] border-slate-800 p-4">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#38BDF8]">Output Console / Terminal</span>
-              {running && <span className="text-[#22C55E] animate-pulse">Executing...</span>}
-            </div>
-            <pre className="max-h-56 overflow-y-auto font-mono-tech text-xs text-slate-200 whitespace-pre-wrap">
-              {consoleLines.join("\n")}
-            </pre>
-          </Card>
         </div>
-      </div>
+      </Card>
+
+      {/* Full-Width Monaco Editor */}
+      <Card className="p-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="primary" onClick={runCode} disabled={running}>
+              <Play className="h-3.5 w-3.5" /> {running ? "Running..." : "Run Code"}
+            </Button>
+            <Button size="sm" variant="danger" onClick={handleStop} disabled={!running}>
+              <Square className="h-3.5 w-3.5" /> Stop
+            </Button>
+            <Button size="sm" variant="outline" onClick={handleFormat} title="Format">
+              <Wand2 className="h-3.5 w-3.5" /> Format
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (!undoStack.length) return;
+                const prev = undoStack[undoStack.length - 1];
+                setRedoStack((r) => [activeFile.code, ...r]);
+                setUndoStack((u) => u.slice(0, -1));
+                setFileCode(prev, false);
+              }}
+              disabled={!undoStack.length}
+              title="Undo"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (!redoStack.length) return;
+                const nxt = redoStack[0];
+                setUndoStack((u) => [...u, activeFile.code]);
+                setRedoStack((r) => r.slice(1));
+                setFileCode(nxt, false);
+              }}
+              disabled={!redoStack.length}
+              title="Redo"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button size="sm" variant="ghost" onClick={copyCode} title="Copy">
+              <Copy className="h-3.5 w-3.5" /> {copiedCode ? "Copied" : "Copy"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={handleClear}>
+              <Trash2 className="h-3.5 w-3.5" /> Clear
+            </Button>
+            <Button size="sm" variant="ghost" onClick={handleReset}>
+              <RotateCcw className="h-3.5 w-3.5" /> Reset
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleSave}>
+              <Save className="h-3.5 w-3.5" /> Save
+            </Button>
+            <Button size="sm" variant="outline" onClick={downloadActiveFile}>
+              <Download className="h-3.5 w-3.5" /> Download
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" /> Upload
+            </Button>
+            <input ref={fileInputRef} type="file" onChange={uploadFile} className="hidden" />
+          </div>
+
+          <Badge variant={engineBadge.startsWith("Docker") ? "green" : "purple"}>
+            <Server className="h-3 w-3" /> {engineBadge}
+          </Badge>
+        </div>
+
+        <div style={{ height: `${editorHeight}px` }}>
+          <Editor
+            height="100%"
+            language={MONACO_LANG_MAP[activeFile.language]}
+            theme={settings.editorTheme}
+            value={activeFile.code}
+            onChange={(val) => val !== undefined && setFileCode(val)}
+            onMount={handleMonacoMount}
+            loading={
+              <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
+                Loading Monaco Editor...
+              </div>
+            }
+            options={{
+              fontSize: settings.editorFontSize,
+              minimap: { enabled: false },
+              automaticLayout: true,
+              wordWrap: "on",
+              tabSize: 2,
+            }}
+          />
+        </div>
+
+        <div
+          onMouseDown={startResize}
+          title="Drag vertically to resize editor height"
+          className="border-t border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 py-1 text-[11px] text-[var(--text-muted)] cursor-ns-resize select-none"
+        >
+          Shortcut: Ctrl+Enter to Run Code • Drag bottom border to resize ({editorHeight}px)
+        </div>
+      </Card>
+
+      {/* Output Console Directly Below Editor */}
+      <Card className="bg-[#0B0F19] border-slate-800 p-4">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-semibold text-[#38BDF8]">Execution Console &amp; Output ({activeFile.name})</span>
+          {running && <span className="text-[#22C55E] animate-pulse">Running on isolated engine...</span>}
+        </div>
+        <pre className="max-h-64 overflow-y-auto font-mono-tech text-xs text-slate-200 whitespace-pre-wrap">
+          {consoleLines.join("\n")}
+        </pre>
+      </Card>
 
       {vcdOutput && (
         <div className="space-y-2">

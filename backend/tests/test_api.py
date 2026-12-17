@@ -84,3 +84,19 @@ def test_playground_sandbox_blocks_tcl_and_shell_escapes():
         assert res.json()["success"] is False
         assert res.json()["engine"] == "security"
 
+
+def test_cloud_mode_disables_public_shell_and_cancel_endpoint_works():
+    os.environ["ALLOW_PUBLIC_SHELL"] = "false"
+    try:
+        res = client.post("/api/v1/execute", json={"language": "shell", "code": "echo hello"})
+        assert res.status_code == 200
+        assert res.json()["success"] is False
+        assert "cloud mode" in res.json()["stderr"][0]
+    finally:
+        os.environ.pop("ALLOW_PUBLIC_SHELL", None)
+
+    c_res = client.post("/api/v1/cancel/nonexistent_job_123")
+    assert c_res.status_code == 200
+    assert c_res.json()["cancelled"] is False
+
+

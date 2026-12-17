@@ -31,8 +31,8 @@ const ALL_ROUTES = [
   "/admin",
 ];
 
-test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playground E2E", () => {
-  test("Audit all routes, redesigned beginner UI, Playground, SDC, RTL-to-GDSII & Multi-Browser SQLite Persistence", async ({
+test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Database & Workflow E2E", () => {
+  test("Audit all routes, Phase 6 beginner UI, Academy quiz, Playground, SDC, 15-Step GDSII & Multi-Browser SQLite Persistence", async ({
     browser,
     page,
   }) => {
@@ -52,23 +52,33 @@ test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playg
       await expect(page.locator("main")).toBeVisible();
     }
 
-    // 2. Homepage Beginner Redesign + 10-Stage Roadmap + Continue Learning
+    // Check /admin enforces RBAC for non-admin users
+    await expect(page.getByText(/Access Restricted/i)).toBeVisible();
+
+    // 2. Phase 6 Beginner Homepage + Zero-Knowledge Q&A + 10-Step Roadmap
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: /From Zero Knowledge to Silicon Engineering/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Start Learning/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Learn VLSI from Zero\. Build Your First Chip\./i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Learn VLSI from Zero/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Practice VLSI Coding/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Build Your First Chip/i })).toBeVisible();
     await expect(page.getByText("Continue Learning", { exact: true })).toBeVisible();
-    await expect(page.getByText("10-Stage Beginner to Silicon Roadmap")).toBeVisible();
+    await expect(page.getByText("Beginner-to-Silicon Learning Path")).toBeVisible();
     await expect(page.getByText("VLSI Fundamentals").first()).toBeVisible();
     await expect(page.getByText("RTL-to-GDSII").first()).toBeVisible();
-    await page.screenshot({ path: "test-results/phase5_1-homepage.png", fullPage: true });
+    await page.screenshot({ path: "test-results/phase6-homepage.png", fullPage: true });
 
-    // 3. Dashboard + Screenshot
+    // 3. Learning Academy + Quiz Check
+    await page.goto("/academy");
+    await expect(page.getByText("SiliconLab VLSI Learning Academy")).toBeVisible();
+    await expect(page.getByText("Quick Knowledge Check")).toBeVisible();
+    await page.screenshot({ path: "test-results/phase6-academy.png", fullPage: true });
+
+    // 4. Dashboard + Screenshot
     await page.goto("/dashboard");
     await expect(page.getByText("SiliconLab Bento Dashboard")).toBeVisible();
     await expect(page.getByText("1 ns = 1000 ps", { exact: true })).toBeVisible();
-    await page.screenshot({ path: "test-results/phase5_1-dashboard.png", fullPage: true });
 
-    // 4. Coding Playground Verification (Verilog, Tcl, Python, C, Clear, Reset, Save, Download)
+    // 5. Coding Playground Verification (Verilog, Tcl, Python, C, Format, Clear, Reset)
     await page.goto("/playground");
     await expect(page.getByText("SiliconLab Coding Playground")).toBeVisible();
     await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
@@ -92,14 +102,15 @@ test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playg
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText(/Elmore 50% delay = 0\.690 ns/i).first()).toBeVisible({ timeout: 25000 });
 
-    // Clear & Reset buttons
+    // Format, Clear & Reset buttons
+    await page.getByRole("button", { name: "Format", exact: true }).click();
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByText(/Editor and console cleared/i)).toBeVisible();
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(page.getByText(/Workspace reset to default engineering starter files/i)).toBeVisible();
-    await page.screenshot({ path: "test-results/phase5_1-playground.png", fullPage: true });
+    await page.screenshot({ path: "test-results/phase6-playground.png", fullPage: true });
 
-    // 5. SDC Studio Quick Regression
+    // 6. SDC Studio Quick Regression
     await page.goto("/labs/sdc");
     await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
@@ -116,9 +127,9 @@ test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playg
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText("Real OpenSTA Verified")).toBeVisible({ timeout: 45000 });
     await expect(page.getByText("200 MHz").first()).toBeVisible();
-    await page.screenshot({ path: "test-results/phase5_1-sdc.png", fullPage: true });
+    await page.screenshot({ path: "test-results/phase6-sdc.png", fullPage: true });
 
-    // 6. Database Persistence & Multi-User Isolation (Cross-Browser Context + Reload + Logout/Login)
+    // 7. Database Persistence & Multi-User Isolation (Cross-Browser Context + Reload + Logout/Login)
     const ts = Date.now();
     const aliceEmail = `alice_${ts}@siliconlab.edu`;
     const bobEmail = `bob_${ts}@siliconlab.edu`;
@@ -132,7 +143,13 @@ test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playg
     await page.getByRole("button", { name: "Create Account" }).click();
     await expect(page.getByRole("button", { name: "Alice VLSI" })).toBeVisible();
 
-    // Alice saves a custom file in Coding Playground + generates a real chip in Code-to-Chip Studio
+    // Alice completes Level 0 quiz and marks complete (SQLite persistence check)
+    await page.goto("/academy");
+    await page.getByRole("button", { name: "Mark Level Complete" }).click();
+    await page.reload();
+    await expect(page.getByRole("button", { name: /Completed/i })).toBeVisible();
+
+    // Alice saves a custom file in Coding Playground + runs Guided 15-step RTL-to-GDSII flow
     await page.goto("/playground");
     await page.getByPlaceholder("new_mod.v").fill("alice_counter.v");
     await page.getByTitle("Create file").click();
@@ -140,15 +157,22 @@ test.describe("SiliconLab Phase 5.1 — Complete Website Audit, Database & Playg
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(/Saved 'alice_counter\.v' permanently to your SQLite account/i)).toBeVisible();
 
-    // Verify RTL-to-GDSII flow & saving chip artifact to SQLite for Alice
+    // Verify 15-Step Guided Counter Workflow + GDSII Layout tab & save chip artifact to SQLite for Alice
     await page.goto("/labs/workflow");
-    await page.getByRole("button", { name: "Generate Chip", exact: true }).click();
+    await expect(page.getByText(/Guided Project: Build Your First Chip/i)).toBeVisible();
+    await page.getByRole("button", { name: /Next Step/i }).click();
+    await expect(page.getByText(/Step 2 \/ 15: Write Verilog RTL Code/i)).toBeVisible();
+    await page.getByRole("button", { name: "Run Complete Flow", exact: true }).click();
     await expect(page.getByText(/Synthesized Gate & Flip-Flop Schematic/i)).toBeVisible({ timeout: 60000 });
+    await page.screenshot({ path: "test-results/phase6-workflow-guided.png", fullPage: true });
+    await page.getByRole("button", { name: "GDSII Layout", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Download \.gds/i })).toBeVisible({ timeout: 15000 });
+    await page.screenshot({ path: "test-results/phase6-gdsii.png", fullPage: true });
 
     await page.goto("/projects");
     await expect(page.getByText("alice_counter.v").first()).toBeVisible();
     await expect(page.getByText("counter_4bit").first()).toBeVisible({ timeout: 15000 });
-    await page.screenshot({ path: "test-results/phase5_1-projects.png", fullPage: true });
+    await page.screenshot({ path: "test-results/phase6-projects.png", fullPage: true });
 
     // Logout Alice -> confirm Alice's private project is cleared cleanly from guest view
     await page.getByRole("button", { name: "Alice VLSI" }).click();

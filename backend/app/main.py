@@ -10,6 +10,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.executor import (
+    cancel_job,
     execute_sandboxed,
     get_tool_inventory,
     run_real_rtl_to_gdsii,
@@ -32,6 +33,7 @@ class ExecuteRequest(BaseModel):
     language: str = Field(..., min_length=1, max_length=32)
     code: str = Field(..., min_length=1, max_length=MAX_CODE_LEN)
     filename: Optional[str] = Field(default="design", max_length=64)
+    job_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChipFlowRequest(BaseModel):
@@ -88,7 +90,18 @@ def execute(
 ):
     _verify_auth_and_rate(request, x_worker_token)
     with _acquire_worker_slot():
-        return execute_sandboxed(req.language, req.code, req.filename or "design")
+        return execute_sandboxed(req.language, req.code, req.filename or "design", job_id=req.job_id)
+
+
+@app.post("/api/v1/cancel/{job_id}")
+def cancel(
+    job_id: str,
+    request: Request,
+    x_worker_token: Optional[str] = Header(default=None),
+):
+    _verify_auth_and_rate(request, x_worker_token)
+    terminated = cancel_job(job_id)
+    return {"cancelled": terminated, "jobId": job_id}
 
 
 @app.post("/api/v1/rtl-to-gdsii")

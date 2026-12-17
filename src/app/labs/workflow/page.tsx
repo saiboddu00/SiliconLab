@@ -15,6 +15,7 @@ import {
   PhysicalChipViewer,
   RtlSchematicViewer,
 } from "@/components/chip/ChipVisualizers";
+import { GuidedCounterSteps } from "@/components/chip/GuidedCounterSteps";
 import { useAppStore } from "@/store/useAppStore";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui";
 
@@ -256,6 +257,29 @@ export default function WorkflowStudioPage() {
           ))}
         </div>
       </Card>
+
+      {/* Guided 15-Step Build Your First Chip Workflow */}
+      <GuidedCounterSteps
+        topModule={project.topModule}
+        running={running}
+        hasSimulated={Boolean(simResult)}
+        hasSynthesized={Boolean(chipFlow)}
+        hasTiming={Boolean(chipFlow?.timing)}
+        hasPhysical={Boolean(chipFlow?.physical)}
+        realBackendUsed={chipFlow?.realBackendUsed}
+        synthesisEngine={chipFlow?.synthesisEngine}
+        timingEngine={chipFlow?.timingEngine}
+        physicalEngine={chipFlow?.physicalEngine}
+        wnsNs={chipFlow?.timing?.wnsNs}
+        drcReport={chipFlow?.drcReport}
+        gdsBytes={chipFlow?.physical?.gdsByteLength}
+        onRunSim={runSimulationOnly}
+        onSynthesize={() => void runChipStage("synthesize")}
+        onAnalyzeTiming={() => void runChipStage("timing")}
+        onGenerateChip={() => void runChipStage("chip")}
+        onFocusTab={setActiveTab}
+        onSelectFile={setActiveCodeFile}
+      />
 
       {/* 10-Tab Professional EDA Viewer */}
       <div className="flex flex-wrap gap-1 border-b border-[var(--border-subtle)] pb-2">

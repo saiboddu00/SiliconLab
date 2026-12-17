@@ -9,12 +9,12 @@ import { useAppStore } from "@/store/useAppStore";
 import { Badge, Button, Card, SectionHeader } from "@/components/ui";
 
 export default function AcademyPage() {
-  const { settings, updateSettings, completedLevels, toggleLevelComplete } = useAppStore();
+  const { settings, updateSettings, completedLevels, toggleLevelComplete, quizResults, saveQuizResult } = useAppStore();
   const firstIncomplete = ACADEMY_LEVELS.find((l) => !completedLevels.includes(l.level))?.level ?? 0;
   const [activeLevel, setActiveLevel] = useState<number>(firstIncomplete);
-  const [selectedQuizOption, setSelectedQuizOption] = useState<number | null>(null);
 
   const lvl = ACADEMY_LEVELS.find((l) => l.level === activeLevel) ?? ACADEMY_LEVELS[0];
+  const selectedQuizOption = quizResults[lvl.level]?.selectedIndex ?? null;
   const isCompleted = completedLevels.includes(lvl.level);
   const progressPct = Math.round((completedLevels.length / ACADEMY_LEVELS.length) * 100);
 
@@ -39,7 +39,6 @@ export default function AcademyPage() {
                 key={item.id}
                 onClick={() => {
                   setActiveLevel(item.level);
-                  setSelectedQuizOption(null);
                 }}
                 className={`w-full flex items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs transition-colors cursor-pointer ${
                   active
@@ -144,7 +143,7 @@ export default function AcademyPage() {
                 return (
                   <button
                     key={opt}
-                    onClick={() => setSelectedQuizOption(idx)}
+                    onClick={() => saveQuizResult(lvl.level, idx, isRight)}
                     className={`rounded-lg border px-3 py-2 text-left text-xs cursor-pointer ${
                       chosen
                         ? isRight

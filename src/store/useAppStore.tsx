@@ -129,6 +129,8 @@ interface AppContextValue {
   resetAllSettings: () => void;
   completedLevels: number[];
   toggleLevelComplete: (level: number) => void;
+  quizResults: Record<number, { selectedIndex: number; correct: boolean }>;
+  saveQuizResult: (level: number, selectedIndex: number, correct: boolean) => void;
   favourites: string[];
   toggleFavourite: (toolId: string) => void;
   recentTools: string[];
@@ -190,6 +192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [completedLevels, setCompletedLevels] = useState<number[]>([0]);
+  const [quizResults, setQuizResults] = useState<Record<number, { selectedIndex: number; correct: boolean }>>({});
   const [favourites, setFavourites] = useState<string[]>(["/calculators/clock", "/labs/sta", "/playground"]);
   const [recentTools, setRecentTools] = useState<string[]>(["/calculators/clock", "/labs/digital"]);
   const [calcHistory, setCalcHistory] = useState<SavedCalculation[]>(DEFAULT_CALCS);
@@ -229,6 +232,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dbHydratedUserRef.current = null;
     setSettings(DEFAULT_SETTINGS);
     setCompletedLevels([0]);
+    setQuizResults({});
     setFavourites(["/calculators/clock", "/labs/sta", "/playground"]);
     setRecentTools(["/calculators/clock", "/labs/digital"]);
     setCalcHistory(DEFAULT_CALCS);
@@ -249,6 +253,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (st) {
         if (st.settings) setSettings({ ...DEFAULT_SETTINGS, ...st.settings });
         if (Array.isArray(st.completedLevels)) setCompletedLevels(st.completedLevels);
+        if (st.quizResults && typeof st.quizResults === "object") setQuizResults(st.quizResults);
         if (Array.isArray(st.favourites)) setFavourites(st.favourites);
         if (Array.isArray(st.recentTools)) setRecentTools(st.recentTools);
         if (Array.isArray(st.calcHistory)) setCalcHistory(st.calcHistory);
@@ -258,6 +263,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Fresh clean user state when signing in to an account without saved state yet
         setSettings(DEFAULT_SETTINGS);
         setCompletedLevels([0]);
+    setQuizResults({});
         setFavourites(["/calculators/clock", "/labs/sdc", "/playground"]);
         setRecentTools(["/calculators/clock"]);
         setCalcHistory([]);
@@ -346,6 +352,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           state: {
             settings,
             completedLevels,
+            quizResults,
             favourites,
             recentTools,
             calcHistory,
@@ -382,6 +389,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     settings,
     completedLevels,
+    quizResults,
     favourites,
     recentTools,
     calcHistory,
@@ -445,6 +453,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleLevelComplete = (level: number) =>
     setCompletedLevels((prev) => (prev.includes(level) ? prev.filter((l) => l !== level) : [...prev, level]));
+
+  const saveQuizResult = (level: number, selectedIndex: number, correct: boolean) =>
+    setQuizResults((prev) => ({ ...prev, [level]: { selectedIndex, correct } }));
 
   const toggleFavourite = (toolId: string) =>
     setFavourites((prev) => (prev.includes(toolId) ? prev.filter((t) => t !== toolId) : [...prev, toolId]));
@@ -581,6 +592,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resetAllSettings,
         completedLevels,
         toggleLevelComplete,
+        quizResults,
+        saveQuizResult,
         favourites,
         toggleFavourite,
         recentTools,

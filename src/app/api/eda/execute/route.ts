@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
 
 export async function POST(req: NextRequest) {
-  let body: { language?: string; code?: string; filename?: string };
+  let body: { language?: string; code?: string; filename?: string; jobId?: string };
   try {
     body = await req.json();
   } catch {
@@ -28,7 +28,12 @@ export async function POST(req: NextRequest) {
     const res = await fetch(`${backendUrl}/api/v1/execute`, {
       method: "POST",
       headers: getEdaWorkerHeaders(),
-      body: JSON.stringify({ language, code, filename: body.filename || "design" }),
+      body: JSON.stringify({
+        language,
+        code,
+        filename: body.filename || "design",
+        ...(body.jobId ? { job_id: String(body.jobId).slice(0, 64) } : {}),
+      }),
       signal: AbortSignal.timeout(25000),
     });
     const data = await res.json();

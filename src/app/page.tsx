@@ -6,17 +6,18 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Briefcase,
   Calculator,
   Code2,
   Cpu,
   FolderGit2,
   GraduationCap,
+  HelpCircle,
   Sparkles,
   Terminal,
   Workflow,
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
-import { PLATFORM_COPY } from "@/data/glossary";
 import { ACADEMY_LEVELS } from "@/data/academy";
 import { ChipHeroIllustration } from "@/components/landing/ChipHero";
 import { Badge, Button, Card } from "@/components/ui";
@@ -26,106 +27,134 @@ const BEGINNER_ROADMAP = [
     step: 1,
     title: "VLSI Fundamentals",
     href: "/academy",
-    plainDesc: "Start with zero background: learn voltage HIGH/LOW, binary 0s and 1s, nanoseconds, and how chips work.",
+    plainDesc: "Zero-knowledge introduction: electricity, binary 0s and 1s, nanoseconds, and silicon chips.",
   },
   {
     step: 2,
     title: "Clock and Frequency",
     href: "/calculators/clock",
-    plainDesc: "Convert MHz/GHz into nanoseconds, see rising/falling edges on a live oscilloscope, and inspect duty cycle.",
+    plainDesc: "Convert MHz/GHz into nanoseconds, see rising edges on an oscilloscope, and inspect duty cycle.",
   },
   {
     step: 3,
     title: "Digital Electronics",
     href: "/labs/digital",
-    plainDesc: "Build interactive AND, OR, XOR gates, truth tables, Karnaugh maps, and combinational/sequential circuits.",
+    plainDesc: "Wire interactive AND, OR, XOR gates, solve truth tables & Karnaugh maps, and build circuits.",
   },
   {
     step: 4,
     title: "CMOS Fundamentals",
     href: "/labs/cmos",
-    plainDesc: "Visualize NMOS and PMOS transistors acting as tiny silicon switches and see how dynamic power scales.",
+    plainDesc: "See how NMOS & PMOS transistors switch 0/1 voltages and compute switching power.",
   },
   {
     step: 5,
     title: "Verilog and RTL",
     href: "/playground",
-    plainDesc: "Write hardware description code in Verilog and simulate real testbenches with Icarus Verilog and waveforms.",
+    plainDesc: "Write hardware description code in Verilog and test it with real simulation waveforms.",
   },
   {
     step: 6,
     title: "SDC Constraints",
     href: "/labs/sdc",
-    plainDesc: "Tell timing tools how fast your clock beats with create_clock and verify against real designs in OpenSTA.",
+    plainDesc: "Set target clock speeds using create_clock and verify timing constraints with real OpenSTA.",
   },
   {
     step: 7,
     title: "Static Timing Analysis",
     href: "/labs/sta",
-    plainDesc: "Watch data race between Launch and Capture flip-flops and fix setup and hold timing violations.",
+    plainDesc: "Check Launch-to-Capture flip-flop paths and understand setup and hold slack.",
   },
   {
     step: 8,
     title: "Synthesis",
     href: "/labs/workflow",
-    plainDesc: "Translate your human-readable Verilog code into physical Nangate45 standard-cell logic gates using Yosys.",
+    plainDesc: "Convert Verilog RTL code into physical Nangate45 standard-cell logic gates using Yosys.",
   },
   {
     step: 9,
     title: "Physical Design",
     href: "/labs/physical",
-    plainDesc: "Plan chip floorplans, standard cell rows, clock trees, metal wire resistance/capacitance, and IR drop.",
+    plainDesc: "Design chip floorplans, standard-cell placement, clock trees, wire RC, and IR drop.",
   },
   {
     step: 10,
     title: "RTL-to-GDSII",
     href: "/labs/workflow",
-    plainDesc: "Run the full real chip flow from RTL code through OpenROAD placement/routing and export a genuine .gds file.",
+    plainDesc: "Follow our guided 15-step 4-bit counter flow to synthesize, route, and download a real .gds chip.",
+  },
+];
+
+const ZERO_KNOWLEDGE_FAQ = [
+  {
+    q: "What is VLSI?",
+    a: "Very-Large-Scale Integration (VLSI) is the art of packing millions or billions of microscopic transistor switches onto one tiny piece of silicon smaller than a fingernail.",
+  },
+  {
+    q: "What is a semiconductor chip?",
+    a: "A microchip (like a phone processor or memory chip) made from pure silicon that switches electrical 0s and 1s billions of times every second to run programs.",
+  },
+  {
+    q: "Why should students learn VLSI?",
+    a: "Every smartphone, electric car, AI server, satellite, and medical device depends on custom silicon chips — creating high-impact global engineering careers.",
+  },
+  {
+    q: "What skills will you learn here?",
+    a: "Digital logic, CMOS transistors, Verilog coding, Tcl/SDC timing constraints, Static Timing Analysis (STA), Yosys synthesis, OpenROAD placement/routing, and GDSII.",
+  },
+  {
+    q: "How can you practice & build your first chip?",
+    a: "Start in the 16-level Academy, run real Verilog/Python/Tcl/C in Coding Playground, and step through the 15-stage 4-bit Counter flow in Build Your First Chip.",
+  },
+  {
+    q: "How can you prepare for interviews?",
+    a: "Practice 40+ fresher & STA/RTL/PD interview questions, numerical timing problems, and mock MCQ exams inside the Interview Preparation studio.",
   },
 ];
 
 export default function HomePage() {
   const { user, completedLevels, savedProjects, generatedChips } = useAppStore();
-  const t = PLATFORM_COPY;
   const [selectedStep, setSelectedStep] = useState(0);
 
   const nextLevel = ACADEMY_LEVELS.find((lvl) => !completedLevels.includes(lvl.level)) ?? ACADEMY_LEVELS[0];
   const progressPct = Math.round((completedLevels.length / ACADEMY_LEVELS.length) * 100);
 
   return (
-    <div className="space-y-12 pb-10">
+    <div className="space-y-10 pb-10">
       {/* Hero Section */}
       <section className="grid gap-8 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-6 space-y-5">
           <Badge variant="green">
             <Sparkles className="h-3.5 w-3.5" />
-            SiliconLab • Zero Knowledge to Silicon Engineering
+            SiliconLab • Absolute Beginner to Chip Design
           </Badge>
           <h1 className="text-3xl font-extrabold tracking-tight text-[var(--text-primary)] sm:text-5xl leading-[1.12]">
-            {t.heroHeadline}
+            Learn VLSI from Zero. Build Your First Chip.
           </h1>
           <p className="text-base text-[var(--text-secondary)] sm:text-lg leading-relaxed">
-            Learn electronics, write Verilog, test SDC constraints in OpenSTA, and build real silicon chip layouts in plain English — no prior VLSI background required.
+            No electronics, math, or coding background needed. Start with simple plain-English lessons, practice real
+            Verilog &amp; SDC constraints, and design a genuine 4-bit silicon chip step by step.
           </p>
 
+          {/* Three Primary Options */}
           <div className="flex flex-wrap gap-3 pt-1">
             <Link href="/academy">
               <Button size="lg" variant="primary">
                 <GraduationCap className="h-4 w-4" />
-                Start Learning
+                Learn VLSI from Zero
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
             <Link href="/playground">
               <Button size="lg" variant="secondary">
                 <Code2 className="h-4 w-4" />
-                Coding Playground
+                Practice VLSI Coding
               </Button>
             </Link>
-            <Link href="/calculators">
+            <Link href="/labs/workflow">
               <Button size="lg" variant="outline">
-                <Calculator className="h-4 w-4" />
-                Calculators
+                <Cpu className="h-4 w-4" />
+                Build Your First Chip
               </Button>
             </Link>
           </div>
@@ -136,14 +165,14 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Continue Learning Section */}
+      {/* Continue Learning & Progress Card */}
       <Card className="border-[#38BDF8]/30 bg-gradient-to-r from-[#38BDF8]/10 via-transparent to-[#22C55E]/10 p-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="blue">Continue Learning</Badge>
               <span className="text-xs font-mono-tech text-[var(--text-muted)]">
-                {user ? `Account: ${user.name}` : "Guest Workspace"} • Progress: {completedLevels.length}/{ACADEMY_LEVELS.length} Levels ({progressPct}%)
+                {user ? `Account: ${user.name}` : "Guest Mode"} • Progress: {completedLevels.length}/{ACADEMY_LEVELS.length} Levels ({progressPct}%)
               </span>
             </div>
             <h2 className="text-lg font-bold">
@@ -164,28 +193,47 @@ export default function HomePage() {
                 <FolderGit2 className="h-3.5 w-3.5" /> My Projects
               </Button>
             </Link>
-            <Link href="/dashboard">
+            <Link href="/interview">
               <Button size="sm" variant="outline">
-                Dashboard
+                <Award className="h-3.5 w-3.5" /> Interview Prep
               </Button>
             </Link>
           </div>
         </div>
       </Card>
 
-      {/* Clear 10-Stage Beginner Learning Roadmap */}
+      {/* Essential Zero-Knowledge Answers */}
+      <section className="space-y-4">
+        <div>
+          <Badge variant="green">
+            <HelpCircle className="h-3 w-3" /> New to Semiconductors?
+          </Badge>
+          <h2 className="mt-2 text-2xl font-bold">Everything Explained in Plain English</h2>
+        </div>
+
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          {ZERO_KNOWLEDGE_FAQ.map((item) => (
+            <Card key={item.q} className="space-y-1.5 p-4">
+              <h3 className="text-sm font-bold text-[#38BDF8]">{item.q}</h3>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{item.a}</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      {/* Interactive 10-Stage Beginner Roadmap */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <Badge variant="purple">Step-by-Step Curriculum</Badge>
-            <h2 className="mt-2 text-2xl font-bold">10-Stage Beginner to Silicon Roadmap</h2>
+            <Badge variant="purple">10-Step Learning Roadmap</Badge>
+            <h2 className="mt-2 text-2xl font-bold">Beginner-to-Silicon Learning Path</h2>
             <p className="text-sm text-[var(--text-muted)]">
-              Follow stages 1 to 10 in order, or click any step to open its interactive lab directly.
+              Click any step below to see what it does and open its hands-on laboratory.
             </p>
           </div>
           <Link href="/labs/workflow">
             <Button variant="outline" size="sm">
-              Open Code-to-Chip Studio
+              Start Guided 4-Bit Counter Project
               <Workflow className="h-3.5 w-3.5" />
             </Button>
           </Link>
@@ -203,7 +251,7 @@ export default function HomePage() {
                     : "border-[var(--border-subtle)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                 }`}
               >
-                <div className="font-mono-tech text-[10px] text-[#38BDF8] font-bold">STAGE {stage.step}</div>
+                <div className="font-mono-tech text-[10px] text-[#38BDF8] font-bold">STEP {stage.step}</div>
                 <div className="font-semibold mt-0.5 truncate">{stage.title}</div>
               </button>
             ))}
@@ -212,7 +260,7 @@ export default function HomePage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-4">
             <div className="space-y-1">
               <div className="text-xs font-mono-tech text-[#22C55E]">
-                Stage {BEGINNER_ROADMAP[selectedStep].step} of 10
+                Step {BEGINNER_ROADMAP[selectedStep].step} of 10
               </div>
               <div className="text-base font-bold">{BEGINNER_ROADMAP[selectedStep].title}</div>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -229,83 +277,44 @@ export default function HomePage() {
         </Card>
       </section>
 
-      {/* What Each Tool Does (Plain English Guide) */}
-      <section className="space-y-4">
-        <div>
-          <Badge variant="blue">Platform Guide</Badge>
-          <h2 className="mt-2 text-2xl font-bold">What Each SiliconLab Tool Does (Plain English)</h2>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            {
-              title: "Engineering Calculators",
-              desc: "Compute clock speed (MHz ↔ ns), Ohm's Law, RC filters, and SI unit conversions with every symbol and math step explained.",
-              href: "/calculators",
-              icon: Calculator,
-              accent: "#22C55E",
-            },
-            {
-              title: "VLSI Laboratories",
-              desc: "Hands-on sandboxes for Digital Logic, CMOS transistors, SDC clock rules (with OpenSTA), STA Setup/Hold timing, and Floorplanning.",
-              href: "/labs/sdc",
-              icon: Terminal,
-              accent: "#8B5CF6",
-            },
-            {
-              title: "Coding Playground",
-              desc: "Write and run real Verilog, SystemVerilog, VHDL, Tcl, SDC, Python, C, C++ & Shell right in your browser IDE with live output.",
-              href: "/playground",
-              icon: Code2,
-              accent: "#38BDF8",
-            },
-            {
-              title: "Code-to-Chip Studio",
-              desc: "Take a Verilog design through real Yosys synthesis, OpenSTA timing checks, OpenROAD placement/routing, and download a .gds chip file.",
-              href: "/labs/workflow",
-              icon: Cpu,
-              accent: "#22C55E",
-            },
-            {
-              title: "My Projects",
-              desc: "Access all your saved Verilog and SDC files, generated GDSII chip layouts, bookmarks, and execution history saved in SQLite.",
-              href: "/projects",
-              icon: FolderGit2,
-              accent: "#F59E0B",
-            },
-            {
-              title: "Interview Preparation",
-              desc: "Practice fresher VLSI, Digital, CMOS, SDC, and STA questions with step-by-step answers and timed MCQ quizzes.",
-              href: "/interview",
-              icon: Award,
-              accent: "#38BDF8",
-            },
-          ].map((tool) => {
-            const Icon = tool.icon;
-            return (
-              <Link key={tool.href} href={tool.href} className="group">
-                <Card className="h-full hover:border-[var(--border-strong)] transition-all space-y-2">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                      style={{
-                        borderColor: `${tool.accent}40`,
-                        backgroundColor: `${tool.accent}18`,
-                        color: tool.accent,
-                      }}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <h3 className="font-semibold group-hover:text-[#38BDF8] transition-colors">
-                      {tool.title}
-                    </h3>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">{tool.desc}</p>
-                </Card>
-              </Link>
-            );
-          })}
-        </div>
+      {/* Practical Projects, Calculators & Career Paths */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Link href="/labs/workflow" className="group">
+          <Card className="h-full space-y-2 hover:border-[#22C55E]/50">
+            <Cpu className="h-5 w-5 text-[#22C55E]" />
+            <h3 className="font-bold text-sm group-hover:text-[#22C55E]">Guided 4-Bit Counter Chip</h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Walk through all 15 engineering stages from RTL code and waveforms to a downloadable .gds layout.
+            </p>
+          </Card>
+        </Link>
+        <Link href="/calculators" className="group">
+          <Card className="h-full space-y-2 hover:border-[#38BDF8]/50">
+            <Calculator className="h-5 w-5 text-[#38BDF8]" />
+            <h3 className="font-bold text-sm group-hover:text-[#38BDF8]">Engineering Calculators</h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Calculate clock periods, Ohm&apos;s Law, setup/hold slack, and unit prefixes with full step-by-step math.
+            </p>
+          </Card>
+        </Link>
+        <Link href="/labs/sdc" className="group">
+          <Card className="h-full space-y-2 hover:border-[#8B5CF6]/50">
+            <Terminal className="h-5 w-5 text-[#8B5CF6]" />
+            <h3 className="font-bold text-sm group-hover:text-[#8B5CF6]">SDC &amp; OpenSTA Timing Lab</h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Write create_clock rules, catch invalid ports immediately, and inspect real timing slack waveforms.
+            </p>
+          </Card>
+        </Link>
+        <Link href="/interview" className="group">
+          <Card className="h-full space-y-2 hover:border-[#F59E0B]/50">
+            <Briefcase className="h-5 w-5 text-[#F59E0B]" />
+            <h3 className="font-bold text-sm group-hover:text-[#F59E0B]">VLSI Careers &amp; Interviews</h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Explore RTL Design, Verification, STA, and Physical Design roles with fresher Q&amp;As and quizzes.
+            </p>
+          </Card>
+        </Link>
       </section>
     </div>
   );

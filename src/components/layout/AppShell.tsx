@@ -71,7 +71,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/files", label: "File Explorer", icon: FileCode2, group: "VLSI Laboratories", description: "Inspect .v, .sdc, .lib, .def & .gds files" },
 
   { href: "/playground", label: "Coding Playground", icon: Code2, group: "Workspaces", description: "Run Verilog, Tcl, Python, C, C++ & more", flag: "playground" },
-  { href: "/labs/workflow", label: "Code-to-Chip Studio", icon: Workflow, group: "Workspaces", description: "Complete Verilog-to-GDSII flow" },
+  { href: "/labs/workflow", label: "Build Your First Chip", icon: Workflow, group: "Workspaces", description: "Code-to-Chip Studio & Guided 4-Bit Counter" },
   { href: "/projects", label: "My Projects", icon: FolderGit2, group: "Workspaces", description: "Saved code, chips & progress" },
   { href: "/interview", label: "Interview Preparation", icon: Award, group: "Workspaces", description: "VLSI fresher & STA mock questions" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Workspaces", description: "Theme, editor & SQLite account data" },
@@ -99,8 +99,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(256);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    "Engineering Calculators": true,
-    "VLSI Laboratories": true,
+    "Engineering Calculators": false,
+    "VLSI Laboratories": false,
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -137,8 +137,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const visibleNav = useMemo(
-    () => NAV_ITEMS.filter((item) => !item.flag || featureFlags[item.flag] !== false),
-    [featureFlags]
+    () =>
+      NAV_ITEMS.filter(
+        (item) =>
+          (!item.flag || featureFlags[item.flag] !== false) &&
+          (item.group !== "System" || user?.role === "admin")
+      ),
+    [featureFlags, user?.role]
   );
 
   const searchResults = useMemo(() => {
@@ -164,6 +169,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       .filter((x) => x.title.toLowerCase().includes(q) || x.subtitle.toLowerCase().includes(q))
       .slice(0, 15);
   }, [searchQuery, visibleNav, customCalculators]);
+
+  const [assistantLoading, setAssistantLoading] = useState(false);
+  const [assistantReply, setAssistantReply] = useState<{
+    mode: string;
+    notice: string;
+    title: string;
+    answer: string;
+  } | null>(null);
+
+  const queryAssistantApi = async (question: string) => {
+    setAssistantLoading(true);
+    try {
+      const r = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const d = await r.json();
+      if (d?.answer) {
+        setAssistantReply(d);
+      }
+    } catch {
+      // keep local fallback
+    } finally {
+      setAssistantLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setOpenGroups({
+      "Engineering Calculators": settings.mode !== "beginner",
+      "VLSI Laboratories": settings.mode !== "beginner",
+    });
+  }, [settings.mode]);
+
+  const currentNavItem = NAV_ITEMS.find((n) => n.href === pathname);
 
   const assistantResponse = useMemo(() => {
     const q = (assistantInput || assistantPrompt).toLowerCase();
@@ -481,7 +522,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Content */}
         <main className="flex-1 min-w-0 overflow-x-hidden silicon-grid-bg">
-          <div className="mx-auto max-w-[1440px] p-4 sm:p-6 lg:p-8">{children}</div>
+          <div className="mx-auto max-w-[1440px] p-4 sm:p-6 lg:p-8">
+            {pathname !== "/" && (
+              <nav aria-label="Breadcrumb" className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                <Link href="/" className="hover:text-[#38BDF8]">Home</Link>
+                <span>›</span>
+                {currentNavItem ? (
+                  <>
+                    <span>{currentNavItem.group}</span>
+                    <span>›</span>
+                    <span className="font-semibold text-[var(--text-primary)]">{currentNavItem.label}</span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-[var(--text-primary)]">{pathname.replace(/^\//, "")}</span>
+                )}
+              </nav>
+            )}
+            {children}
+          </div>
         </main>
       </div>
 
@@ -512,6 +570,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => {
                     setAssistantInput("");
                     askAssistant(preset);
+                    void queryAssistantApi(preset);
                   }}
                   className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-tertiary)] px-2.5 py-1 text-[11px] hover:border-[#8B5CF6]/50 cursor-pointer"
                 >
@@ -521,20 +580,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="rounded-xl border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 p-3.5">
-              <div className="text-xs font-semibold text-[#8B5CF6]">{assistantResponse.title}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[#8B5CF6]">
+                  {assistantReply ? assistantReply.title : assistantResponse.title}
+                </div>
+                <span className="rounded bg-[#0B0F19] px-1.5 py-0.5 text-[10px] font-mono-tech text-[#38BDF8]">
+                  {assistantLoading
+                    ? "Thinking..."
+                    : assistantReply?.mode === "live-ai"
+                    ? "Live AI"
+                    : "Offline Help"}
+                </span>
+              </div>
               <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-[var(--text-secondary)]">
-                {assistantResponse.body}
+                {assistantReply ? assistantReply.answer : assistantResponse.body}
               </p>
             </div>
 
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-tertiary)] p-3 text-[11px] text-[var(--text-muted)]">
-              Built-in reviewed educational knowledge base active (works 100% offline with zero external API keys required).
+              {assistantReply?.notice ||
+                "Offline Educational Help active (reviewed VLSI knowledge base; set server OPENAI_API_KEY to enable live AI responses without exposing keys to the browser)."}
             </div>
           </div>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (assistantInput.trim()) askAssistant(assistantInput);
+              if (assistantInput.trim()) {
+                askAssistant(assistantInput);
+                void queryAssistantApi(assistantInput);
+              }
             }}
             className="border-t border-[var(--border-subtle)] p-3 flex gap-2"
           >

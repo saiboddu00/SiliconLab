@@ -61,8 +61,30 @@ Open `http://localhost:3002` (or default `http://localhost:3000` if port `3000` 
 ### Estimated Monthly Render Hosting Costs
 - `siliconlab-web` (**Starter**, 512 MB RAM, no spin-down): **\$7/month**
 - Persistent Disk (**2 GB** @ \$0.25/GB/month): **\$0.50/month**
-- `siliconlab-eda-worker` (**Standard**, 2 GB RAM, 1 CPU for OpenROAD/Yosys): **\$25/month** (private service; Starter **\$7/month** 512 MB can run OpenSTA/Yosys/iverilog lightweight checks, though full OpenROAD routing may exceed 512 MB).
-- **Total Production Estimate**: **~\$32.50/month** (or free-tier frontend browser mode + local Docker = **\$0/month**).
+- `siliconlab-eda-worker` (**Standard**, 2 GB RAM, 1 CPU for OpenROAD/Yosys/OpenSTA): **\$25/month**
+- **Full Real-EDA Production Total**: **~\$32.50/month**
+
+#### Cheaper Alternatives & Limitations
+- **Minimal Real-STA / Small HDL Tier (~\$14.50/month)**: Web Starter (\$7) + Disk (\$0.50) + Worker Starter (\$7, 512 MB RAM). *Limitation*: 512 MB RAM is enough for `OpenSTA`, `Icarus Verilog`, `Yosys` on small modules, and `gcc`, but large OpenROAD global/detailed routing jobs can hit out-of-memory limits.
+- **Educational / Browser-Only Free Tier (\$0/month)**: Free Web Service + client-side WASM/educational engines (`YoWASP Yosys`, `Pyodide`, `verilog-lite`, `sdc`). *Limitation*: Free Render services spin down after inactivity, offer no persistent `/var/data` SQLite disk, and disable live OpenROAD/OpenSTA/GCC execution.
+
+### Cloud Public Security Note
+- In cloud deployments (`render.yaml`), `ALLOW_PUBLIC_SHELL=false` disables raw bash execution on the backend worker, `RLIMIT_AS` caps process memory, and `Stop` cancels active backend `Popen` process groups via `/api/v1/cancel/{job_id}`. Note that running arbitrary untrusted C/C++/Python/Tcl still executes inside the single Docker worker container unless per-job microVM / Ephemeral Container sandboxing is added.
+
+### SQLite Database Backup & Recovery
+All permanent user accounts, saved code, quiz results, generated GDSII metadata, and execution logs live in `$SILICONLAB_DATA_DIR/siliconlab.db` (plus `.auth_secret`).
+
+**Backup (safe online snapshot via SQLite WAL checkpoint/copy):**
+```powershell
+# Local Windows
+Copy-Item ".\data\siliconlab.db" ".\backups\siliconlab_$(Get-Date -Format yyyyMMdd_HHmmss).db"
+
+# On Render Shell (via SQLite .backup or Python sqlite3 backup API)
+python3 -c "import sqlite3; src=sqlite3.connect('/var/data/siliconlab.db'); dst=sqlite3.connect('/var/data/siliconlab.bak.db'); src.backup(dst); dst.close(); src.close()"
+```
+
+**Recovery:**
+Stop the web service or put it in maintenance mode, copy the `.bak.db` snapshot back to `$SILICONLAB_DATA_DIR/siliconlab.db` (remove stale `-wal`/`-shm` files if restoring from a cold copy), and restart `siliconlab-web`.
 
 ## Verification Commands
 ```powershell

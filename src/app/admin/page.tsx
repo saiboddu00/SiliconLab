@@ -8,6 +8,7 @@ import { Badge, Button, Card, SectionHeader } from "@/components/ui";
 
 export default function AdminDashboardPage() {
   const {
+    user,
     featureFlags,
     toggleFeatureFlag,
     announcements,
@@ -16,7 +17,7 @@ export default function AdminDashboardPage() {
     addCustomCalculator,
   } = useAppStore();
 
-  const [role, setRole] = useState<"student" | "admin">("admin");
+  const isAdmin = user?.role === "admin";
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [annTitle, setAnnTitle] = useState("");
@@ -85,26 +86,18 @@ export default function AdminDashboardPage() {
         title="Administration, Content Lifecycle & Feature Flags"
         subtitle="Manage feature flags, schema-driven calculator definitions, draft/publish/rollback workflows, and system health."
         actions={
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-[var(--text-muted)]">Active Role:</span>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as "student" | "admin")}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2.5 py-1.5 text-xs"
-            >
-              <option value="admin">Administrator (RBAC)</option>
-              <option value="student">Student (Read-Only Demo)</option>
-            </select>
-          </div>
+          <Badge variant={isAdmin ? "green" : "red"}>
+            {isAdmin ? `Admin: ${user?.email}` : user ? `Role: ${user.role}` : "Not Signed In"}
+          </Badge>
         }
       />
 
-      {role !== "admin" ? (
+      {!isAdmin ? (
         <Card className="border-red-500/40 bg-red-500/5 p-6 text-center space-y-2">
           <ShieldAlert className="h-8 w-8 text-red-400 mx-auto" />
-          <div className="font-bold">Access Restricted (RBAC Enforcement)</div>
+          <div className="font-bold">Access Restricted (Authorized Administrators Only)</div>
           <p className="text-xs text-[var(--text-muted)]">
-            Student accounts cannot modify feature flags, calculators, or published announcements. Switch role or authenticate as Administrator in production Supabase/FastAPI RBAC.
+            Only authenticated accounts with <code>role = &quot;admin&quot;</code> can access Admin Console controls. Sign in with an administrator account to manage modules, announcements, and feature flags.
           </p>
         </Card>
       ) : (

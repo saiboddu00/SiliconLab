@@ -56,6 +56,8 @@ export default function DashboardPage() {
     recentTools,
     calcHistory,
     savedProjects,
+    generatedChips,
+    executionHistory,
     recentSimResult,
     widgets,
     setWidgets,
@@ -123,7 +125,11 @@ export default function DashboardPage() {
 
   const nextLevel = ACADEMY_LEVELS.find((l) => !completedLevels.includes(l.level)) ?? ACADEMY_LEVELS[0];
   const progressPct = Math.round((completedLevels.length / ACADEMY_LEVELS.length) * 100);
-  const dailyProblem = INTERVIEW_BANK[new Date().getDate() % INTERVIEW_BANK.length];
+  const [dailyIdx, setDailyIdx] = useState(0);
+  useEffect(() => {
+    setDailyIdx(new Date().getDate() % INTERVIEW_BANK.length);
+  }, []);
+  const dailyProblem = INTERVIEW_BANK[dailyIdx];
 
   const sortedWidgets = useMemo(
     () => [...widgets].sort((a, b) => a.order - b.order),
@@ -302,9 +308,14 @@ export default function DashboardPage() {
                 <Badge variant="purple">{p.language}</Badge>
               </div>
             ))}
-            <Link href="/playground" className="inline-block text-xs text-[#38BDF8] hover:underline pt-1">
-              Open in IDE →
-            </Link>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Link href="/playground" className="text-xs text-[#38BDF8] hover:underline">
+                Open in IDE →
+              </Link>
+              <Link href="/projects" className="text-xs text-[#22C55E] hover:underline">
+                All Projects ({savedProjects.length}) • Chips ({generatedChips.length}) →
+              </Link>
+            </div>
           </div>
         );
 
@@ -362,8 +373,15 @@ export default function DashboardPage() {
         return (
           <div className="space-y-2 text-xs">
             <div className="rounded-lg bg-[var(--bg-primary)] p-2.5 font-mono-tech text-[var(--text-secondary)]">
-              {recentSimResult}
+              {executionHistory[0]
+                ? `[${executionHistory[0].tool}] ${executionHistory[0].summary}`
+                : recentSimResult}
             </div>
+            {generatedChips[0] && (
+              <div className="rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/5 px-2.5 py-1.5 text-[11px] font-mono-tech text-[#22C55E]">
+                Latest GDSII: {generatedChips[0].topModule} ({generatedChips[0].gdsBytes} B)
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
               {CHIP_PROJECTS.slice(4, 6).map((cp) => (
                 <Link
@@ -376,9 +394,14 @@ export default function DashboardPage() {
                 </Link>
               ))}
             </div>
-            <Link href="/labs/waveform" className="inline-block text-xs text-[#38BDF8] hover:underline">
-              Open Waveform Viewer →
-            </Link>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/labs/workflow" className="text-xs text-[#22C55E] font-semibold hover:underline">
+                Build Your First Chip →
+              </Link>
+              <Link href="/labs/waveform" className="text-xs text-[#38BDF8] hover:underline">
+                Waveform Viewer →
+              </Link>
+            </div>
           </div>
         );
 
