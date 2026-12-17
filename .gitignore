@@ -1,0 +1,30 @@
+# Dependencies & Builds
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Local Databases & Persistent Data
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Python & Testing Artifacts
+backend/.venv/
+backend/**/__pycache__/
+__pycache__/
+.pytest_cache/
+test-results/
+playwright-report/
+coverage/
+*.log

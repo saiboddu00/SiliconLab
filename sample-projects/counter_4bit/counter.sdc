@@ -1,0 +1,5 @@
+create_clock -name sys_clk -period 10 [get_ports clk]
+set_clock_uncertainty -setup 0.25 [get_clocks sys_clk]
+set_clock_uncertainty -hold 0.10 [get_clocks sys_clk]
+set_input_delay -clock sys_clk -max 2.0 [get_ports {rst_n en}]
+set_output_delay -clock sys_clk -max 1.5 [get_ports count*]

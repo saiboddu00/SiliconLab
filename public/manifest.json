@@ -1,0 +1,10 @@
+{
+  "name": "SiliconLab — Zero to VLSI Engineer",
+  "short_name": "SiliconLab",
+  "description": "All-in-one interactive VLSI engineering platform with offline calculators, lessons, SDC/STA/CMOS/PD labs, and RTL coding playground.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F19",
+  "theme_color": "#22C55E",
+  "icons": []
+}

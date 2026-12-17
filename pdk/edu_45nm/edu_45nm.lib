@@ -1,0 +1,266 @@
+/*
+ * SiliconLab Educational 45nm Open Standard Cell Timing Library
+ * Compatible with Yosys (dfflibmap / abc -liberty) and OpenSTA.
+ * Educational cell delays & areas modeled after open-source 45nm Nangate conventions.
+ */
+library(edu_45nm_typical) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  pulling_resistance_unit : "1kohm";
+  capacitive_load_unit (1, pf);
+  nom_process : 1.0;
+  nom_temperature : 25.0;
+  nom_voltage : 1.1;
+  slew_lower_threshold_pct_rise : 30.0;
+  slew_upper_threshold_pct_rise : 70.0;
+  slew_lower_threshold_pct_fall : 30.0;
+  slew_upper_threshold_pct_fall : 70.0;
+  input_threshold_pct_rise : 50.0;
+  input_threshold_pct_fall : 50.0;
+  output_threshold_pct_rise : 50.0;
+  output_threshold_pct_fall : 50.0;
+  default_fanout_load : 1.0;
+  default_max_transition : 0.35;
+
+  cell(INV_X1) {
+    area : 0.532;
+    pin(A) { direction : input; capacitance : 0.0017; }
+    pin(Y) {
+      direction : output;
+      function : "(!A)";
+      timing() {
+        related_pin : "A";
+        timing_sense : negative_unate;
+        cell_rise(scalar) { values("0.032"); }
+        cell_fall(scalar) { values("0.028"); }
+        rise_transition(scalar) { values("0.024"); }
+        fall_transition(scalar) { values("0.021"); }
+      }
+    }
+  }
+
+  cell(BUF_X1) {
+    area : 0.798;
+    pin(A) { direction : input; capacitance : 0.0017; }
+    pin(Z) {
+      direction : output;
+      function : "A";
+      timing() {
+        related_pin : "A";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.052"); }
+        cell_fall(scalar) { values("0.049"); }
+        rise_transition(scalar) { values("0.025"); }
+        fall_transition(scalar) { values("0.024"); }
+      }
+    }
+  }
+
+  cell(NAND2_X1) {
+    area : 0.798;
+    pin(A1) { direction : input; capacitance : 0.0016; }
+    pin(A2) { direction : input; capacitance : 0.0016; }
+    pin(ZN) {
+      direction : output;
+      function : "(!(A1 & A2))";
+      timing() {
+        related_pin : "A1";
+        timing_sense : negative_unate;
+        cell_rise(scalar) { values("0.045"); }
+        cell_fall(scalar) { values("0.041"); }
+        rise_transition(scalar) { values("0.029"); }
+        fall_transition(scalar) { values("0.025"); }
+      }
+      timing() {
+        related_pin : "A2";
+        timing_sense : negative_unate;
+        cell_rise(scalar) { values("0.048"); }
+        cell_fall(scalar) { values("0.043"); }
+        rise_transition(scalar) { values("0.029"); }
+        fall_transition(scalar) { values("0.025"); }
+      }
+    }
+  }
+
+  cell(NOR2_X1) {
+    area : 0.798;
+    pin(A1) { direction : input; capacitance : 0.0016; }
+    pin(A2) { direction : input; capacitance : 0.0016; }
+    pin(ZN) {
+      direction : output;
+      function : "(!(A1 | A2))";
+      timing() {
+        related_pin : "A1";
+        timing_sense : negative_unate;
+        cell_rise(scalar) { values("0.054"); }
+        cell_fall(scalar) { values("0.046"); }
+        rise_transition(scalar) { values("0.033"); }
+        fall_transition(scalar) { values("0.026"); }
+      }
+      timing() {
+        related_pin : "A2";
+        timing_sense : negative_unate;
+        cell_rise(scalar) { values("0.058"); }
+        cell_fall(scalar) { values("0.049"); }
+        rise_transition(scalar) { values("0.033"); }
+        fall_transition(scalar) { values("0.026"); }
+      }
+    }
+  }
+
+  cell(AND2_X1) {
+    area : 1.064;
+    pin(A1) { direction : input; capacitance : 0.0016; }
+    pin(A2) { direction : input; capacitance : 0.0016; }
+    pin(ZN) {
+      direction : output;
+      function : "(A1 & A2)";
+      timing() {
+        related_pin : "A1";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.068"); }
+        cell_fall(scalar) { values("0.061"); }
+        rise_transition(scalar) { values("0.028"); }
+        fall_transition(scalar) { values("0.024"); }
+      }
+      timing() {
+        related_pin : "A2";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.071"); }
+        cell_fall(scalar) { values("0.064"); }
+        rise_transition(scalar) { values("0.028"); }
+        fall_transition(scalar) { values("0.024"); }
+      }
+    }
+  }
+
+  cell(OR2_X1) {
+    area : 1.064;
+    pin(A1) { direction : input; capacitance : 0.0016; }
+    pin(A2) { direction : input; capacitance : 0.0016; }
+    pin(ZN) {
+      direction : output;
+      function : "(A1 | A2)";
+      timing() {
+        related_pin : "A1";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.072"); }
+        cell_fall(scalar) { values("0.066"); }
+        rise_transition(scalar) { values("0.030"); }
+        fall_transition(scalar) { values("0.026"); }
+      }
+      timing() {
+        related_pin : "A2";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.075"); }
+        cell_fall(scalar) { values("0.069"); }
+        rise_transition(scalar) { values("0.030"); }
+        fall_transition(scalar) { values("0.026"); }
+      }
+    }
+  }
+
+  cell(XOR2_X1) {
+    area : 1.596;
+    pin(A) { direction : input; capacitance : 0.0019; }
+    pin(B) { direction : input; capacitance : 0.0019; }
+    pin(Z) {
+      direction : output;
+      function : "(A ^ B)";
+      timing() {
+        related_pin : "A";
+        timing_sense : non_unate;
+        cell_rise(scalar) { values("0.095"); }
+        cell_fall(scalar) { values("0.091"); }
+        rise_transition(scalar) { values("0.035"); }
+        fall_transition(scalar) { values("0.033"); }
+      }
+      timing() {
+        related_pin : "B";
+        timing_sense : non_unate;
+        cell_rise(scalar) { values("0.098"); }
+        cell_fall(scalar) { values("0.094"); }
+        rise_transition(scalar) { values("0.035"); }
+        fall_transition(scalar) { values("0.033"); }
+      }
+    }
+  }
+
+  cell(MUX2_X1) {
+    area : 1.862;
+    pin(A) { direction : input; capacitance : 0.0017; }
+    pin(B) { direction : input; capacitance : 0.0017; }
+    pin(S) { direction : input; capacitance : 0.0021; }
+    pin(Z) {
+      direction : output;
+      function : "((A & (!S)) | (B & S))";
+      timing() {
+        related_pin : "A";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.088"); }
+        cell_fall(scalar) { values("0.084"); }
+        rise_transition(scalar) { values("0.032"); }
+        fall_transition(scalar) { values("0.030"); }
+      }
+      timing() {
+        related_pin : "B";
+        timing_sense : positive_unate;
+        cell_rise(scalar) { values("0.090"); }
+        cell_fall(scalar) { values("0.086"); }
+        rise_transition(scalar) { values("0.032"); }
+        fall_transition(scalar) { values("0.030"); }
+      }
+      timing() {
+        related_pin : "S";
+        timing_sense : non_unate;
+        cell_rise(scalar) { values("0.105"); }
+        cell_fall(scalar) { values("0.102"); }
+        rise_transition(scalar) { values("0.034"); }
+        fall_transition(scalar) { values("0.032"); }
+      }
+    }
+  }
+
+  cell(DFF_X1) {
+    area : 4.522;
+    ff(IQ, IQN) {
+      clocked_on : "CK";
+      next_state : "D";
+    }
+    pin(CK) {
+      direction : input;
+      capacitance : 0.0022;
+      clock : true;
+    }
+    pin(D) {
+      direction : input;
+      capacitance : 0.0018;
+      timing() {
+        related_pin : "CK";
+        timing_type : setup_rising;
+        rise_constraint(scalar) { values("0.085"); }
+        fall_constraint(scalar) { values("0.080"); }
+      }
+      timing() {
+        related_pin : "CK";
+        timing_type : hold_rising;
+        rise_constraint(scalar) { values("0.030"); }
+        fall_constraint(scalar) { values("0.030"); }
+      }
+    }
+    pin(Q) {
+      direction : output;
+      function : "IQ";
+      timing() {
+        related_pin : "CK";
+        timing_type : rising_edge;
+        cell_rise(scalar) { values("0.140"); }
+        cell_fall(scalar) { values("0.135"); }
+        rise_transition(scalar) { values("0.032"); }
+        fall_transition(scalar) { values("0.030"); }
+      }
+    }
+  }
+}

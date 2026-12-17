@@ -1,0 +1,47 @@
+services:
+  # 1. Private Docker EDA & Isolated Code Execution Worker (NOT publicly reachable)
+  - type: pserv
+    name: siliconlab-eda-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: standard # 2 GB RAM recommended for OpenROAD / Yosys RTL-to-GDSII flows
+    envVars:
+      - key: EDA_BACKEND_TOKEN
+        generateValue: true
+      - key: SILICONLAB_PDK_DIR
+        value: /OpenROAD-flow-scripts/flow/platforms/nangate45
+      - key: EDA_MAX_CONCURRENCY
+        value: "4"
+      - key: EDA_RATE_LIMIT
+        value: "30"
+
+  # 2. Public SiliconLab Next.js Web Application
+  - type: web
+    name: siliconlab-web
+    runtime: node
+    plan: starter # Persistent Disk + zero sleep
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    disk:
+      name: siliconlab-sqlite-data
+      mountPath: /var/data
+      sizeGB: 2
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SILICONLAB_DATA_DIR
+        value: /var/data
+      - key: SILICONLAB_AUTH_SECRET
+        generateValue: true
+      - key: EDA_BACKEND_URL
+        fromService:
+          type: pserv
+          name: siliconlab-eda-worker
+          property: hostport
+      - key: EDA_BACKEND_TOKEN
+        fromService:
+          type: pserv
+          name: siliconlab-eda-worker
+          envVarKey: EDA_BACKEND_TOKEN

@@ -1,0 +1,16 @@
+services:
+  eda-worker:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      - EDA_BACKEND_TOKEN=${EDA_BACKEND_TOKEN:-dev-local-token}
+      - SILICONLAB_PDK_DIR=/OpenROAD-flow-scripts/flow/platforms/nangate45
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    cpus: 2.0
+    network_mode: bridge
