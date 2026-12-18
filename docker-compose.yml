@@ -1,16 +1,66 @@
+networks:
+  eda_internal:
+    driver: bridge
+    internal: true # Zero internet or LAN egress from job execution sandbox
+  eda_outbound:
+    driver: bridge
+
 services:
-  eda-worker:
+  # Isolated EDA execution sandbox: no public ports, no internet, read-only rootfs, no secrets passed to user code
+  eda-sandbox:
     build:
       context: ./backend
-    ports:
-      - "8000:8000"
+    networks:
+      - eda_internal
+    user: "10001:10001"
     environment:
-      - EDA_BACKEND_TOKEN=${EDA_BACKEND_TOKEN:-dev-local-token}
+      - EDA_BACKEND_TOKEN=${EDA_BACKEND_TOKEN:?EDA token required}
       - SILICONLAB_PDK_DIR=/OpenROAD-flow-scripts/flow/platforms/nangate45
+      - EDA_STRICT_SANDBOX=${EDA_STRICT_SANDBOX:-true}
+      - ALLOW_PUBLIC_SHELL=false
+      - EDA_MAX_CONCURRENCY=4
+      - EDA_RATE_LIMIT=30
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+      - /home/siliconworker:rw,noexec,nosuid,nodev,size=32m
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     mem_limit: 2g
     cpus: 2.0
-    network_mode: bridge
+    pids_limit: 128
+
+  # Lightweight loopback gateway + optional outbound HTTPS poller to Render/Supabase
+  # Never mounts /var/run/docker.sock and restricts port 8000 strictly to 127.0.0.1
+  eda-gateway:
+    build:
+      context: ./backend
+    command: ["/opt/orfs-python/bin/uvicorn", "app.poller:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--limit-concurrency", "128"]
+    depends_on:
+      - eda-sandbox
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - eda_internal
+      - eda_outbound
+    user: "10001:10001"
+    environment:
+      - SANDBOX_URL=http://eda-sandbox:8000
+      - EDA_BACKEND_TOKEN=${EDA_BACKEND_TOKEN:?EDA token required}
+      - SILICONLAB_WEB_URL=${SILICONLAB_WEB_URL:-https://siliconlab.onrender.com}
+      - SILICONLAB_POLL_ENABLED=${SILICONLAB_POLL_ENABLED:-false}
+      - SILICONLAB_WORKER_ID=${SILICONLAB_WORKER_ID:-local-pc-docker}
+      - SILICONLAB_POLL_INTERVAL_SEC=${SILICONLAB_POLL_INTERVAL_SEC:-2.0}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+      - /home/siliconworker:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 32

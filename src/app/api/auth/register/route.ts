@@ -23,9 +23,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Use Supabase Auth + PostgreSQL when schema is initialized
-  const supaCap = await probeSupabaseCapability();
-  if (supaCap.configured && supaCap.tablesReady) {
+  // Use Supabase Auth + PostgreSQL when schema is initialized (unless server configured for sqlite)
+  const useSqliteOnly = process.env.SILICONLAB_AUTH_BACKEND === "sqlite";
+  const supaCap = useSqliteOnly ? null : await probeSupabaseCapability();
+  if (supaCap && supaCap.configured && supaCap.tablesReady) {
     const supabase = await createServerSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase.auth.signUp({

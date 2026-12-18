@@ -771,12 +771,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </p>
             </div>
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-primary)] p-3 space-y-1.5">
-              <div className="font-semibold text-[#22C55E]">Connect Your PC Docker Worker Safely (Optional, \$0/mo)</div>
+              <div className="font-semibold text-[#22C55E]">Connect Your PC Docker Worker via Outbound Polling (No Port 8000 Exposed)</div>
               <code className="block rounded bg-[#0B0F19] p-2 font-mono-tech text-[11px] text-slate-200 overflow-x-auto">
-                docker compose up -d &amp;&amp; cloudflared tunnel --url http://127.0.0.1:8000
+                $env:SILICONLAB_POLL_ENABLED=&quot;true&quot;; $env:SILICONLAB_WEB_URL=&quot;https://siliconlab.onrender.com&quot;; docker compose up -d
               </code>
               <p className="text-[var(--text-muted)]">
-                Paste the HTTPS tunnel URL into Render&apos;s <code>EDA_BACKEND_URL</code> env var with <code>EDA_REQUIRE_AUTH=true</code> so only authorized accounts can run Yosys/OpenSTA/OpenROAD/KLayout.
+                <code>eda-gateway</code> polls Render outbound with <code>EDA_BACKEND_TOKEN</code> and runs jobs inside network-disabled <code>eda-sandbox</code> (<code>internal: true</code>). Keep <code>EDA_REQUIRE_AUTH=true</code>, <code>EDA_REQUIRE_ALLOWLIST=true</code>, and <code>EDA_ALLOWED_EMAILS</code> set on Render.
               </p>
             </div>
           </div>

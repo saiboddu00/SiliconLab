@@ -38,41 +38,49 @@ npm.cmd run start -- -p 3002
 ```
 Open `http://localhost:3002` (or default `http://localhost:3000` if port `3000` is available).
 
-## 100% Free Hosting (`render.yaml` + Supabase Free + Local Docker Tunnel)
+## 100% Free Hosting & Secure Online EDA (`render.yaml` + Supabase Free + Outbound Docker Poller)
 
 `render.yaml` deploys **SiliconLab completely free (\$0/month, no credit card required)**:
 1. **`siliconlab-web` (`type: web`, `plan: free`)**: Public Next.js application on Render Free. Friends access all lessons, calculators, interactive labs, saved projects, and downloaded chip designs from any device without installing Docker.
-2. **Supabase Free**: Handles permanent Authentication (`@supabase/ssr`), PostgreSQL tables with strict Row-Level Security (`profiles`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`), and private Storage (`chip-artifacts`) for generated `.gds` files.
-3. **Optional Local Docker Worker (Cloudflare Tunnel)**: When your PC is online, open a private authenticated tunnel so authorized users can run real Yosys, OpenSTA, OpenROAD, KLayout, Icarus Verilog, Verilator, and GHDL jobs. When your PC is offline, the website clearly shows `EDA: Offline` and keeps all learning, calculators, login, and saved Supabase data active.
+2. **Supabase Free**: Handles permanent Authentication (`@supabase/ssr`), PostgreSQL tables with strict Row-Level Security (`profiles`, `user_state`, `saved_projects`, `generated_chips`, `execution_history`, `eda_jobs`), and private Storage (`chip-artifacts`) for generated `.gds` files.
+3. **Two-Container Local Docker Worker (`eda-sandbox` + `eda-gateway`)**:
+   - `eda-sandbox` executes real Yosys, OpenSTA, OpenROAD, KLayout, Icarus Verilog, Verilator, and GHDL jobs inside an internal network (`internal: true`, **zero internet egress**), `read_only: true`, `cap_drop: ALL`, `pids_limit: 128`, non-root `10001:10001`, `0700` temp dirs, and scrubbed child environment (no tokens passed to child processes).
+   - `eda-gateway` restricts port `8000` strictly to `127.0.0.1`, mounts **zero** Docker sockets, and optionally polls your Render app outbound over HTTPS (`/api/eda/worker/next` & `/complete`) so **zero PC ports or public tunnels are needed**.
 
 ### Step 1: Initialize Supabase Free (One-Time Manual SQL Setup)
 1. Open your Supabase Dashboard → **SQL Editor** → **New Query**.
-2. Paste the entire contents of [supabase/schema.sql](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/supabase/schema.sql) and click **Run**.
+2. Paste [supabase/schema.sql](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/supabase/schema.sql) for a fresh setup — or if your 5 core tables already exist, paste [supabase/migrations/002_eda_jobs.sql](file:///c:/Users/SAI%20KUMAR/Desktop/VLSI%20PROJECT/supabase/migrations/002_eda_jobs.sql) to add `public.eda_jobs` with RLS — and click **Run**.
 3. Under **Authentication → Providers → Email**, optionally toggle **Confirm email** OFF if you want instant registration without clicking email confirmation links (keep ON for production email verification).
 
 ### Step 2: Deploy Free on Render
-1. Push this repository to GitHub (`https://github.com/saiboddu00/SiliconLab.git`, branch `main`).
+1. Push verified code to GitHub (`https://github.com/saiboddu00/SiliconLab.git`, branch `main`).
 2. Sign in to [Render](https://dashboard.render.com) → **New +** → **Blueprint** → select `saiboddu00/SiliconLab` (`plan: free`, no credit card needed).
-3. Enter these environment variables in Render Dashboard:
+3. Enter these environment variables in Render Dashboard (never commit secrets to Git):
    - `NEXT_PUBLIC_SUPABASE_URL` = `https://jmkhelvqsxefgdmyihcx.supabase.co`
    - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = *(your Supabase publishable key)*
-   - `EDA_REQUIRE_AUTH` = `true` *(blocks unauthenticated public access to remote Docker tools)*
-   - `EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS` = `false` *(blocks remote `bash`/`python`/`c`/`cpp`; browser Pyodide still runs Python)*
-   - `EDA_ALLOWED_EMAILS` = *(optional comma-separated list of authorized user emails)*
-   - `EDA_BACKEND_URL` / `EDA_BACKEND_TOKEN` = *(optional, add when connecting your PC Docker tunnel)*
+   - `EDA_REQUIRE_AUTH` = `true` *(requires signed-in session for remote EDA jobs)*
+   - `EDA_REQUIRE_ALLOWLIST` = `true` *(fails closed unless `EDA_ALLOWED_EMAILS` is set)*
+   - `EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS` = `false` *(blocks remote `python`, `bash`, `c`, `cpp`, `tcl`, raw `opensta`/`openroad`)*
+   - `EDA_ALLOWED_EMAILS` = *(comma-separated allowlist of signed-in emails permitted to run remote Docker jobs)*
+   - `EDA_BACKEND_TOKEN` = *(strong >=32-char random hex secret matching your local `.env`)*
 
-### Step 3: Securely Connect Your Local Docker Worker (Optional)
+### Step 3: Windows PowerShell Secure Local Docker Startup (Outbound Polling to `https://siliconlab.onrender.com`)
 ```powershell
-# 1. Start the local non-root Docker EDA container
-docker compose up -d
+# 1. Generate a strong 64-char random token once (save into BOTH .env EDA_BACKEND_TOKEN and Render EDA_BACKEND_TOKEN; never print in logs)
+$tok = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })
 
-# 2. Start a zero-cost HTTPS quick tunnel to port 8000 (keep .env EDA_BACKEND_TOKEN set!)
-cloudflared tunnel --url http://127.0.0.1:8000
+# 2. Local Docker only (127.0.0.1 loopback)
+docker compose up --build -d
+
+# 3. Connect outbound polling to Render (no port 8000 exposed publicly)
+$env:SILICONLAB_POLL_ENABLED="true"
+$env:SILICONLAB_WEB_URL="https://siliconlab.onrender.com"
+docker compose up -d
 ```
-Paste the printed `https://*.trycloudflare.com` URL into Render's `EDA_BACKEND_URL` env var (along with the matching `EDA_BACKEND_TOKEN`) whenever you want remote users in `EDA_ALLOWED_EMAILS` to run live OpenROAD/OpenSTA jobs. Turn off `cloudflared` anytime to take your PC offline immediately.
+Run `docker compose down` anytime to take your PC offline immediately.
 
 ### Estimated Monthly Hosting Costs
-- **Free Cloud Tier**: **\$0/month** (Render Free Web Service + Supabase Free Auth/DB/1GB Storage + optional local PC Docker worker when online). *Limitation*: Render Free spins down after ~15 minutes of inactivity (~30s cold start), and full OpenROAD/OpenSTA requires your local Docker worker to be online with an HTTPS tunnel.
+- **Free Cloud Tier**: **\$0/month** (Render Free Web Service + Supabase Free Auth/DB/1GB Storage + optional local PC Docker outbound poller). *Limitation*: Render Free spins down after ~15 minutes of inactivity (~30s cold start), and live OpenROAD/OpenSTA requires your local PC Docker worker to be running.
 
 ### Local SQLite Backup & Migration
 - Local fallback database lives at `$SILICONLAB_DATA_DIR/siliconlab.db`.

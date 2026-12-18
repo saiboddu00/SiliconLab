@@ -31,7 +31,7 @@ const ALL_ROUTES = [
   "/admin",
 ];
 
-test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Database & Workflow E2E", () => {
+test.describe("SiliconLab Phase 8 — Complete Audit, Security, Database & Workflow E2E", () => {
   test("Audit all routes, Phase 6 beginner UI, Academy quiz, Playground, SDC, 15-Step GDSII & Multi-Browser SQLite Persistence", async ({
     browser,
     page,
@@ -78,9 +78,13 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await expect(page.getByText("SiliconLab Bento Dashboard")).toBeVisible();
     await expect(page.getByText("1 ns = 1000 ps", { exact: true })).toBeVisible();
 
-    // 5. Coding Playground Verification (Verilog, Tcl, Python, C, Format, Clear, Reset)
+    // 5. Coding Playground Verification (Verilog, Tcl, Python, C policy guard, Format, Clear, Reset)
+    const statusRes = await page.request.get("/api/eda/status");
+    expect((await statusRes.json()).connected).toBe(true);
     await page.goto("/playground");
     await expect(page.getByText("SiliconLab Coding Playground")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText(/EDA: Online/i)).toBeVisible({ timeout: 15000 });
     await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
 
     // Run Verilog
@@ -97,10 +101,24 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
     await expect(page.getByText(/500 MHz Setup Slack = 0\.150 ns/i).first()).toBeVisible({ timeout: 30000 });
 
-    // Run C via Docker GCC
+    // Verify server API security policy rejects arbitrary scripts AND unauthenticated remote EDA jobs
+    for (const blockedLang of ["c", "python", "shell", "tcl", "opensta", "openroad"]) {
+      const bRes = await page.request.post("/api/eda/execute", {
+        data: { language: blockedLang, code: "puts test" },
+      });
+      expect(bRes.status()).toBe(403);
+    }
+    const unauthSdc = await page.request.post("/api/eda/sdc-sta", {
+      data: { verilog: "module t(input clk); endmodule", sdc: "create_clock -name clk -period 10 [get_ports clk]" },
+    });
+    expect(unauthSdc.status()).toBe(401);
+    const unauthPoller = await page.request.get("/api/eda/worker/next");
+    expect(unauthPoller.status()).toBe(401);
+
+    // Clicking Run Code on C verifies clear [SECURITY POLICY] UI explanation without executing C on host/worker
     await page.getByText("rc_delay.c").click();
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
-    await expect(page.getByText(/Elmore 50% delay = 0\.690 ns/i).first()).toBeVisible({ timeout: 25000 });
+    await expect(page.getByText(/\[SECURITY POLICY\] Remote execution of 'c'/i).first()).toBeVisible({ timeout: 15000 });
 
     // Format, Clear & Reset buttons
     await page.getByRole("button", { name: "Format", exact: true }).click();
@@ -110,7 +128,25 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await expect(page.getByText(/Workspace reset to default engineering starter files/i)).toBeVisible();
     await page.screenshot({ path: "test-results/phase6-playground.png", fullPage: true });
 
-    // 6. SDC Studio Quick Regression
+    // 6. Authenticate Alice FIRST (required when EDA_REQUIRE_AUTH=true)
+    const ts = Date.now();
+    const aliceEmail = `alice_${ts}@siliconlab.edu`;
+    const bobEmail = `bob_${ts}@siliconlab.edu`;
+
+    await page.getByRole("button", { name: "Sign In" }).click();
+    await page.getByRole("button", { name: /Need an account\? Register here/i }).click();
+    await page.getByPlaceholder("Full Name").fill("Alice VLSI");
+    await page.getByPlaceholder("Email address").fill(aliceEmail);
+    await page.getByPlaceholder("Password (min 6 chars)").fill("alicepass123");
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page.getByRole("button", { name: "Alice VLSI" })).toBeVisible({ timeout: 15000 });
+
+    // Authenticated Docker Verilog simulation check
+    await page.getByText("half_adder_tb.v", { exact: true }).click();
+    await page.getByRole("button", { name: "Run Code", exact: true }).click();
+    await expect(page.getByText(/Docker Backend \(Icarus Verilog\)/i).first()).toBeVisible({ timeout: 25000 });
+
+    // 7. Authenticated SDC Studio Real OpenSTA Regression
     await page.goto("/labs/sdc");
     await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 20000 });
     await page.getByRole("button", { name: "Run Code", exact: true }).click();
@@ -129,25 +165,16 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await expect(page.getByText("200 MHz").first()).toBeVisible();
     await page.screenshot({ path: "test-results/phase6-sdc.png", fullPage: true });
 
-    // 7. Database Persistence & Multi-User Isolation (Cross-Browser Context + Reload + Logout/Login)
-    const ts = Date.now();
-    const aliceEmail = `alice_${ts}@siliconlab.edu`;
-    const bobEmail = `bob_${ts}@siliconlab.edu`;
-
-    // Register Alice
-    await page.getByRole("button", { name: "Sign In" }).click();
-    await page.getByRole("button", { name: /Need an account\? Register here/i }).click();
-    await page.getByPlaceholder("Full Name").fill("Alice VLSI");
-    await page.getByPlaceholder("Email address").fill(aliceEmail);
-    await page.getByPlaceholder("Password (min 6 chars)").fill("alicepass123");
-    await page.getByRole("button", { name: "Create Account" }).click();
-    await expect(page.getByRole("button", { name: "Alice VLSI" })).toBeVisible();
-
-    // Alice completes Level 0 quiz and marks complete (SQLite persistence check)
+    // Alice completes Level 1 and awaits server PUT before reload (persistence check)
     await page.goto("/academy");
-    await page.getByRole("button", { name: "Mark Level Complete" }).click();
+    await expect(page.getByRole("button", { name: "Alice VLSI" })).toBeVisible({ timeout: 15000 });
+    await page.waitForLoadState("networkidle");
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes("/api/user/state") && r.request().method() === "PUT" && r.ok()),
+      page.getByRole("button", { name: "Mark Level Complete" }).click(),
+    ]);
     await page.reload();
-    await expect(page.getByRole("button", { name: /Completed/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Completed/i })).toBeVisible({ timeout: 15000 });
 
     // Alice saves a custom file in Coding Playground + runs Guided 15-step RTL-to-GDSII flow
     await page.goto("/playground");
@@ -186,9 +213,18 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await pageAlice2.getByPlaceholder("Email address").fill(aliceEmail);
     await pageAlice2.getByPlaceholder("Password (min 6 chars)").fill("alicepass123");
     await pageAlice2.getByRole("button", { name: "Sign In" }).last().click();
-    await expect(pageAlice2.getByRole("button", { name: "Alice VLSI" })).toBeVisible();
+    await expect(pageAlice2.getByRole("button", { name: "Alice VLSI" })).toBeVisible({ timeout: 15000 });
     await expect(pageAlice2.getByText("alice_counter.v").first()).toBeVisible({ timeout: 15000 });
     await expect(pageAlice2.getByText("counter_4bit").first()).toBeVisible({ timeout: 15000 });
+
+    // Fetch Alice's persisted chip ID and verify authorized GDSII binary download (HTTP 200)
+    const aliceStateRes = await pageAlice2.request.get("/api/user/state");
+    const aliceState = await aliceStateRes.json();
+    const aliceChipId = aliceState.generatedChips[0].id as string;
+    const aliceGdsDl = await pageAlice2.request.get(`/api/chips/${aliceChipId}/download`);
+    expect(aliceGdsDl.status()).toBe(200);
+    const aliceGdsBuf = await aliceGdsDl.body();
+    expect(aliceGdsBuf.byteLength).toBeGreaterThan(1000);
     await ctxAlice2.close();
 
     // Brand-new browser context -> Register User B (Bob) & verify strict private isolation
@@ -201,9 +237,12 @@ test.describe("SiliconLab Phase 6 — Complete Audit, Beginner Experience, Datab
     await pageBob.getByPlaceholder("Email address").fill(bobEmail);
     await pageBob.getByPlaceholder("Password (min 6 chars)").fill("bobpass123");
     await pageBob.getByRole("button", { name: "Create Account" }).click();
-    await expect(pageBob.getByRole("button", { name: "Bob VLSI" })).toBeVisible();
+    await expect(pageBob.getByRole("button", { name: "Bob VLSI" })).toBeVisible({ timeout: 15000 });
     await expect(pageBob.getByText("alice_counter.v")).toHaveCount(0);
     await expect(pageBob.getByText("counter_4bit")).toHaveCount(0);
+    // Bob cannot download Alice's private GDSII chip artifact
+    const bobGdsDl = await pageBob.request.get(`/api/chips/${aliceChipId}/download`);
+    expect(bobGdsDl.status()).toBe(404);
     await ctxBob.close();
 
     // Verify EDA Worker Online indicator pill & mobile responsiveness without horizontal overflow

@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, dispatchToEdaWorker } from "@/lib/eda-client";
 import {
   analyzeNetlistTiming,
   buildEducationalPhysicalLayout,
@@ -27,77 +27,70 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // If external OpenROAD/OpenSTA backend is configured and caller is authorized for remote execution
-  const authz = await authorizeEdaExecution("verilog");
-  const backendUrl = authz.allowed ? getEdaBackendUrl() : null;
-  if (backendUrl && stage === "chip") {
-    try {
-      const hRes = await fetch(`${backendUrl}/health`, { signal: AbortSignal.timeout(2500) });
-      if (hRes.ok) {
-        const hJson = (await hRes.json()) as { tools?: Record<string, boolean> };
-        if (hJson.tools?.openroad && hJson.tools?.opensta && hJson.tools?.yosys) {
-          const fRes = await fetch(`${backendUrl}/api/v1/rtl-to-gdsii`, {
-            method: "POST",
-            headers: getEdaWorkerHeaders(),
-            body: JSON.stringify({ verilog, sdc, top_module: body.topModule || "top" }),
-            signal: AbortSignal.timeout(75000),
-          });
-          if (fRes.ok) {
-            const bData = await fRes.json();
-            if (bData.success) {
-              const netlist = parseYosysNetlistJson(bData.netlistJson);
-              const timing = analyzeNetlistTiming(netlist, sdc);
-              const physical = buildEducationalPhysicalLayout(netlist);
-              const parsedDef = bData.routedDef ? parseDef(bData.routedDef) : null;
-              const parsedSta = bData.staReport ? parseOpenStaReport(bData.staReport) : null;
-              if (bData.gdsBase64) {
-                physical.gdsBase64 = bData.gdsBase64;
-                physical.gdsByteLength = Buffer.from(bData.gdsBase64, "base64").length;
-              }
-              if (parsedDef && parsedDef.components.length > 0) {
-                physical.dieWidthUm = parsedDef.dieWidthUm;
-                physical.dieHeightUm = parsedDef.dieHeightUm;
-                physical.placedCells = parsedDef.components.map((c, idx) => ({
-                  cellId: c.name,
-                  type: c.macro,
-                  isSequential: /DFF/i.test(c.macro),
-                  row: idx,
-                  xUm: c.xUm,
-                  yUm: c.yUm,
-                  wUm: 1.14,
-                  hUm: 1.4,
-                }));
-              }
-              if (parsedSta && parsedSta.wnsNs !== null) {
-                timing.wnsNs = parsedSta.wnsNs;
-              }
-              if (parsedSta && parsedSta.tnsNs !== null) {
-                timing.tnsNs = parsedSta.tnsNs;
-              }
-              return NextResponse.json({
-                success: true,
-                realBackendUsed: true,
-                synthesisEngine: "Real Yosys (Nangate45 PDK)",
-                timingEngine: "Real OpenSTA Sign-off Engine (OpenROAD)",
-                physicalEngine: "Real OpenROAD Floorplan + Placement + CTS + Detailed Route + KLayout GDSII",
-                gateVerilog: bData.gateVerilog,
-                netlist,
-                timing,
-                physical,
-                parsedDef,
-                parsedSta,
-                staReport: bData.staReport,
-                drcReport: bData.drcReport || "",
-                klayoutLog: bData.klayoutLog || "",
-                routedDef: bData.routedDef,
-                yosysLog: bData.openroadLog || "",
-              });
-            }
-          }
-        }
+  const authz = await authorizeEdaExecution("validated-chip-flow");
+  if (!authz.allowed && stage === "chip") {
+    return NextResponse.json({ success: false, error: authz.reason }, { status: authz.status });
+  }
+
+  if (authz.allowed && stage === "chip") {
+    const topName = String(body.topModule || "top");
+    const workerRes = await dispatchToEdaWorker({
+      kind: "rtl-to-gdsii",
+      userId: authz.userId || "local-guest",
+      authBackend: authz.authBackend,
+      supabase: authz.supabase,
+      auditSummary: `rtl-to-gdsii: ${topName}`,
+      payload: { verilog, sdc, top_module: topName },
+      timeoutMs: 90_000,
+      signal: req.signal,
+    });
+
+    if (workerRes.workerOnline && workerRes.ok && workerRes.data?.success) {
+      const bData = workerRes.data;
+      const netlist = parseYosysNetlistJson(bData.netlistJson as string);
+      const timing = analyzeNetlistTiming(netlist, sdc);
+      const physical = buildEducationalPhysicalLayout(netlist);
+      const parsedDef = bData.routedDef ? parseDef(String(bData.routedDef)) : null;
+      const parsedSta = bData.staReport ? parseOpenStaReport(String(bData.staReport)) : null;
+      if (typeof bData.gdsBase64 === "string" && bData.gdsBase64) {
+        physical.gdsBase64 = bData.gdsBase64;
+        physical.gdsByteLength = Buffer.from(bData.gdsBase64, "base64").length;
       }
-    } catch {
-      // Backend unreachable -> fall through transparently to YoWASP Yosys WASM
+      if (parsedDef && parsedDef.components.length > 0) {
+        physical.dieWidthUm = parsedDef.dieWidthUm;
+        physical.dieHeightUm = parsedDef.dieHeightUm;
+        physical.placedCells = parsedDef.components.map((c, idx) => ({
+          cellId: c.name,
+          type: c.macro,
+          isSequential: /DFF/i.test(c.macro),
+          row: idx,
+          xUm: c.xUm,
+          yUm: c.yUm,
+          wUm: 1.14,
+          hUm: 1.4,
+        }));
+      }
+      if (parsedSta && parsedSta.wnsNs !== null) timing.wnsNs = parsedSta.wnsNs;
+      if (parsedSta && parsedSta.tnsNs !== null) timing.tnsNs = parsedSta.tnsNs;
+
+      return NextResponse.json({
+        success: true,
+        realBackendUsed: true,
+        synthesisEngine: "Real Yosys (Nangate45 PDK)",
+        timingEngine: "Real OpenSTA Sign-off Engine (OpenROAD)",
+        physicalEngine: "Real OpenROAD Floorplan + Placement + CTS + Detailed Route + KLayout GDSII",
+        gateVerilog: bData.gateVerilog,
+        netlist,
+        timing,
+        physical,
+        parsedDef,
+        parsedSta,
+        staReport: bData.staReport,
+        drcReport: bData.drcReport || "",
+        klayoutLog: bData.klayoutLog || "",
+        routedDef: bData.routedDef,
+        yosysLog: bData.openroadLog || "",
+      });
     }
   }
 

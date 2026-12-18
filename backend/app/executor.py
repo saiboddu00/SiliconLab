@@ -13,27 +13,36 @@ from typing import Any, Dict, List, Optional
 TIMEOUT_SECONDS = 20
 FLOW_TIMEOUT_SECONDS = 120
 MAX_OUTPUT_BYTES = 128_000
+MAX_NOFILE = 128
 
 _active_procs: Dict[str, subprocess.Popen[str]] = {}
+_job_owners: Dict[str, str] = {}
 _proc_lock = threading.Lock()
 
 
-def cancel_job(job_id: str) -> bool:
+def is_strict_sandbox_mode() -> bool:
+    return os.environ.get("EDA_STRICT_SANDBOX", "true").lower() == "true"
+
+
+def cancel_job(job_id: str, owner_id: Optional[str] = None) -> Dict[str, Any]:
     clean_id = sanitize_identifier(job_id, "")
     if not clean_id:
-        return False
+        return {"cancelled": False, "forbidden": False}
     with _proc_lock:
+        recorded_owner = _job_owners.get(clean_id)
+        if recorded_owner and owner_id and recorded_owner != owner_id:
+            return {"cancelled": False, "forbidden": True}
         proc = _active_procs.get(clean_id)
     if not proc:
-        return False
+        return {"cancelled": False, "forbidden": False}
     try:
         if os.name == "posix":
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         else:
             proc.kill()
-        return True
+        return {"cancelled": True, "forbidden": False}
     except Exception:
-        return False
+        return {"cancelled": False, "forbidden": False}
 
 
 def _available(tool: str) -> bool:
@@ -62,15 +71,19 @@ def sanitize_identifier(name: str, default: str = "design") -> str:
     return clean[:48] or default
 
 
-def _posix_limits(cpu_sec: int, mem_mb: int = 1024):
+def _posix_limits(cpu_sec: int, mem_mb: int = 0):
     if os.name != "posix":
         return None
     import resource
 
     def _apply():
-        # Cap CPU time, max file size (32 MB), and virtual address space per child execution
+        # Cap CPU time, max file size (32 MB), open file descriptors, and optional virtual memory
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_sec, cpu_sec + 2))
         resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024))
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (MAX_NOFILE, MAX_NOFILE))
+        except Exception:
+            pass
         if mem_mb > 0 and hasattr(resource, "RLIMIT_AS"):
             limit_bytes = mem_mb * 1024 * 1024
             try:
@@ -87,15 +100,19 @@ def _run_cmd(
     timeout: int = TIMEOUT_SECONDS,
     job_id: Optional[str] = None,
     mem_mb: int = 0,
+    owner_id: Optional[str] = None,
 ) -> subprocess.CompletedProcess[str]:
+    # Strict clean environment: never inherit EDA_BACKEND_TOKEN or host secrets
     env = {
         "PATH": os.environ.get(
             "PATH",
             "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:/opt/orfs-python/bin:/usr/local/bin:/usr/bin:/bin",
         ),
         "HOME": str(cwd),
+        "TMPDIR": str(cwd),
     }
     clean_job = sanitize_identifier(job_id, "") if job_id else None
+    clean_owner = (owner_id or "").strip()[:80]
     proc = subprocess.Popen(
         cmd,
         cwd=str(cwd),
@@ -109,6 +126,8 @@ def _run_cmd(
     if clean_job:
         with _proc_lock:
             _active_procs[clean_job] = proc
+            if clean_owner:
+                _job_owners[clean_job] = clean_owner
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -126,6 +145,7 @@ def _run_cmd(
         if clean_job:
             with _proc_lock:
                 _active_procs.pop(clean_job, None)
+                _job_owners.pop(clean_job, None)
 
 
 UNSAFE_SANDBOX_TCL_RE = re.compile(
@@ -138,18 +158,55 @@ UNSAFE_SHELL_RE = re.compile(
     re.IGNORECASE,
 )
 
+UNSAFE_HDL_RE = re.compile(
+    r"(\x00|`include\s+[\"'](?:[^\"']*(?:/|\.\.|\\)[^\"']*)[\"']|\$system\b|\$(?:fopen|readmem[bh])\s*\(\s*[\"'][^\"']*(?:/etc/|/proc/|/srv/|/var/|\.\.|\\)[^\"']*[\"'])",
+    re.IGNORECASE,
+)
+
+
+def _validate_hdl_security(code: str) -> Optional[str]:
+    if not code or "\x00" in code:
+        return "Null bytes or empty HDL rejected."
+    m = UNSAFE_HDL_RE.search(code)
+    if m:
+        return f"Restricted HDL path/system directive rejected by sandbox security policy."
+    return None
+
+
+STRICT_ALLOWED_EXECUTE_LANGS = {"verilog", "systemverilog", "vhdl", "yosys"}
+
 
 def execute_sandboxed(
-    language: str, code: str, filename: str = "design", job_id: Optional[str] = None
+    language: str, code: str, filename: str = "design", job_id: Optional[str] = None, owner_id: Optional[str] = None
 ) -> Dict[str, Any]:
     lang = language.lower().strip()
     start = time.monotonic()
 
     if ".." in filename or "/" in filename or "\\" in filename:
-        return {"success": False, "engine": "security", "stdout": [], "stderr": ["Invalid filename path characters rejected."]}
+        return {"success": False, "securityRejected": True, "engine": "security", "stdout": [], "stderr": ["Invalid filename path characters rejected."]}
+
+    if is_strict_sandbox_mode() and lang not in STRICT_ALLOWED_EXECUTE_LANGS:
+        return {
+            "success": False,
+            "securityRejected": True,
+            "engine": "security",
+            "stdout": [],
+            "stderr": [
+                f"Direct remote execution of '{lang}' is blocked by strict sandbox policy. Use browser Pyodide (Python), Educational Tcl, Validated SDC Studio (/labs/sdc), or RTL-to-GDSII Studio (/labs/workflow)."
+            ],
+        }
+
+    if lang in ("verilog", "systemverilog", "vhdl", "yosys"):
+        hdl_err = _validate_hdl_security(code)
+        if hdl_err:
+            return {"success": False, "securityRejected": True, "engine": "security", "stdout": [], "stderr": [hdl_err]}
 
     with tempfile.TemporaryDirectory(prefix="siliconlab_") as tmp:
         workdir = Path(tmp)
+        try:
+            os.chmod(workdir, 0o700)
+        except Exception:
+            pass
         try:
             if lang == "verilog":
                 if not (_available("iverilog") and _available("vvp")):
@@ -157,10 +214,10 @@ def execute_sandboxed(
                 src = workdir / "design.v"
                 vvp_out = workdir / "sim.vvp"
                 src.write_text(code, encoding="utf-8")
-                c_res = _run_cmd(["iverilog", "-g2012", "-o", str(vvp_out), str(src)], workdir, job_id=job_id)
+                c_res = _run_cmd(["iverilog", "-g2012", "-o", str(vvp_out), str(src)], workdir, job_id=job_id, owner_id=owner_id)
                 if c_res.returncode != 0:
                     return {"success": False, "engine": "Icarus Verilog", "stdout": [], "stderr": c_res.stderr.splitlines()}
-                r_res = _run_cmd(["vvp", str(vvp_out)], workdir, job_id=job_id)
+                r_res = _run_cmd(["vvp", str(vvp_out)], workdir, job_id=job_id, owner_id=owner_id)
                 vcd_content = None
                 for vcd_file in workdir.glob("*.vcd"):
                     vcd_content = vcd_file.read_text(encoding="utf-8", errors="replace")[:200_000]
@@ -293,11 +350,20 @@ def execute_sandboxed(
             _ = round(time.monotonic() - start, 3)
 
 
-def run_real_rtl_to_gdsii(verilog: str, sdc: str, top_module: str) -> Dict[str, Any]:
+def run_real_rtl_to_gdsii(
+    verilog: str, sdc: str, top_module: str, job_id: Optional[str] = None, owner_id: Optional[str] = None
+) -> Dict[str, Any]:
     """
     Executes the genuine Yosys + OpenSTA + OpenROAD + KLayout RTL-to-GDSII pipeline
     using the Nangate45 open PDK bundled in ORFS.
     """
+    hdl_err = _validate_hdl_security(verilog)
+    if hdl_err:
+        return {"success": False, "securityRejected": True, "error": hdl_err}
+    sec_errs = _validate_sdc_security(sdc or "")
+    if sec_errs:
+        return {"success": False, "securityRejected": True, "error": sec_errs[0]}
+
     inventory = get_tool_inventory()
     missing = [t for t in ("yosys", "openroad") if not inventory.get(t)]
     if missing:
@@ -320,10 +386,16 @@ def run_real_rtl_to_gdsii(verilog: str, sdc: str, top_module: str) -> Dict[str, 
         return {"success": False, "error": f"Nangate45 PDK files not found under {pdk_dir}"}
 
     top = sanitize_identifier(top_module, "top")
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,47}$", top):
+        top = "top"
     dut_verilog = re.sub(r"module\s+(?:tb|testbench[a-zA-Z0-9_]*)\b[\s\S]*?endmodule", "", verilog, flags=re.IGNORECASE).strip() or verilog
 
     with tempfile.TemporaryDirectory(prefix="siliconlab_flow_") as tmp:
         workdir = Path(tmp)
+        try:
+            os.chmod(workdir, 0o700)
+        except Exception:
+            pass
         (workdir / "design.v").write_text(dut_verilog, encoding="utf-8")
         (workdir / "constraints.sdc").write_text(sdc or "", encoding="utf-8")
 
@@ -333,7 +405,7 @@ def run_real_rtl_to_gdsii(verilog: str, sdc: str, top_module: str) -> Dict[str, 
             f"techmap; opt; dfflibmap -liberty {lib_path}; abc -liberty {lib_path}; clean; "
             f"stat -liberty {lib_path}; write_verilog -noattr gate.v; write_json netlist.json"
         )
-        y_res = _run_cmd(["yosys", "-p", ys], workdir, timeout=FLOW_TIMEOUT_SECONDS)
+        y_res = _run_cmd(["yosys", "-p", ys], workdir, timeout=FLOW_TIMEOUT_SECONDS, job_id=job_id, owner_id=owner_id)
         if y_res.returncode != 0:
             return {"success": False, "stage": "yosys", "error": y_res.stderr, "logs": y_res.stdout}
 
@@ -351,7 +423,7 @@ report_wns
 report_tns
 """
         (workdir / "run_sta.tcl").write_text(sta_tcl, encoding="utf-8")
-        sta_res = _run_cmd(["openroad", "-no_init", "-exit", "run_sta.tcl"], workdir, timeout=FLOW_TIMEOUT_SECONDS)
+        sta_res = _run_cmd(["openroad", "-no_init", "-exit", "run_sta.tcl"], workdir, timeout=FLOW_TIMEOUT_SECONDS, job_id=job_id, owner_id=owner_id)
 
         # 3. Real OpenROAD Floorplan -> Tracks -> Pins -> Placement -> CTS -> Routing -> DEF
         or_tcl = f"""
@@ -377,7 +449,7 @@ detailed_route -output_drc or_drc.rpt
 write_def routed.def
 """
         (workdir / "or_flow.tcl").write_text(or_tcl, encoding="utf-8")
-        or_res = _run_cmd(["openroad", "-no_init", "-exit", "or_flow.tcl"], workdir, timeout=FLOW_TIMEOUT_SECONDS)
+        or_res = _run_cmd(["openroad", "-no_init", "-exit", "or_flow.tcl"], workdir, timeout=FLOW_TIMEOUT_SECONDS, job_id=job_id, owner_id=owner_id)
 
         routed_def = (workdir / "routed.def").read_text(encoding="utf-8") if (workdir / "routed.def").exists() else ""
         drc_rpt = (workdir / "or_drc.rpt").read_text(encoding="utf-8") if (workdir / "or_drc.rpt").exists() else ""
@@ -469,13 +541,33 @@ def _validate_sdc_empty_collections(sdc: str) -> List[str]:
     return errors
 
 
-def run_sdc_with_opensta(verilog: str, sdc: str, top_module: str) -> Dict[str, Any]:
+def run_sdc_with_opensta(
+    verilog: str, sdc: str, top_module: str, job_id: Optional[str] = None, owner_id: Optional[str] = None
+) -> Dict[str, Any]:
     """
     Synthesizes the selected hardware design with Yosys to Nangate45, validates SDC security
     and zero-period / empty collection edge cases, runs real OpenSTA (OpenROAD), inspects
     warnings/errors (including STA-0366 port not found), and returns verified clock properties.
     """
     start = time.monotonic()
+    hdl_err = _validate_hdl_security(verilog or "")
+    if hdl_err:
+        return {
+            "success": False,
+            "securityRejected": True,
+            "syntaxValid": False,
+            "designValid": False,
+            "engine": "OpenSTA Security Gate",
+            "topModule": sanitize_identifier(top_module, "counter_4bit"),
+            "error": hdl_err,
+            "openstaErrors": [hdl_err],
+            "openstaWarnings": [],
+            "designPorts": [],
+            "effectiveClocks": [],
+            "durationMs": int((time.monotonic() - start) * 1000),
+            "stdout": "",
+            "stderr": hdl_err,
+        }
     sec_errors = _validate_sdc_security(sdc or "")
     if sec_errors:
         return {
@@ -529,10 +621,16 @@ def run_sdc_with_opensta(verilog: str, sdc: str, top_module: str) -> Dict[str, A
     setrc_tcl = pdk_dir / "setRC.tcl"
 
     top = sanitize_identifier(top_module, "counter_4bit")
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,47}$", top):
+        top = "counter_4bit"
     dut_verilog = re.sub(r"module\s+(?:tb|testbench[a-zA-Z0-9_]*)\b[\s\S]*?endmodule", "", verilog, flags=re.IGNORECASE).strip() or verilog
 
     with tempfile.TemporaryDirectory(prefix="siliconlab_sdc_") as tmp:
         workdir = Path(tmp)
+        try:
+            os.chmod(workdir, 0o700)
+        except Exception:
+            pass
         (workdir / "design.v").write_text(dut_verilog, encoding="utf-8")
         (workdir / "constraints.sdc").write_text(sdc or "", encoding="utf-8")
 

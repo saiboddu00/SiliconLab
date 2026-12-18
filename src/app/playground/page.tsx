@@ -170,7 +170,7 @@ const MONACO_LANG_MAP: Record<LangId, string> = {
 
 function PlaygroundContent() {
   const searchParams = useSearchParams();
-  const { user, settings, savedProjects, saveProject, recordExecution, setRecentSimResult } = useAppStore();
+  const { user, settings, edaStatus, savedProjects, saveProject, recordExecution, setRecentSimResult } = useAppStore();
   const [files, setFiles] = useState<PlaygroundFile[]>(DEFAULT_FILES);
   const [activeId, setActiveId] = useState<string>(DEFAULT_FILES[0].id);
   const [undoStack, setUndoStack] = useState<string[]>([]);
@@ -258,28 +258,30 @@ function PlaygroundContent() {
 
     try {
       if (activeFile.language === "verilog") {
-        try {
-          const resp = await fetch("/api/eda/execute", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "verilog", code: activeFile.code, filename: activeFile.name, jobId }),
-            signal: controller.signal,
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.executedByBackend) {
-              setEngineBadge(`Docker Backend (${data.engine || "Icarus Verilog"})`);
-              const out = [...(data.stdout || []), ...(data.stderr || [])];
-              setConsoleLines(out.length ? out : ["Compilation/simulation finished with 0 console messages."]);
-              if (data.vcd) setVcdOutput(data.vcd);
-              const summary = `${activeFile.name} ran cleanly on ${data.engine}`;
-              setRecentSimResult(summary);
-              void recordExecution({ tool: "playground", language: "verilog", summary, success: Boolean(data.success) });
-              return;
+        if (!edaStatus?.requireAuth || user) {
+          try {
+            const resp = await fetch("/api/eda/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ language: "verilog", code: activeFile.code, filename: activeFile.name, jobId }),
+              signal: controller.signal,
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (data.executedByBackend) {
+                setEngineBadge(`Docker Backend (${data.engine || "Icarus Verilog"})`);
+                const out = [...(data.stdout || []), ...(data.stderr || [])];
+                setConsoleLines(out.length ? out : ["Compilation/simulation finished with 0 console messages."]);
+                if (data.vcd) setVcdOutput(data.vcd);
+                const summary = `${activeFile.name} ran cleanly on ${data.engine}`;
+                setRecentSimResult(summary);
+                void recordExecution({ tool: "playground", language: "verilog", summary, success: Boolean(data.success) });
+                return;
+              }
             }
+          } catch (err) {
+            if ((err as Error).name === "AbortError") throw err;
           }
-        } catch (err) {
-          if ((err as Error).name === "AbortError") throw err;
         }
 
         const sim = runEducationalVerilog(activeFile.code);
@@ -295,25 +297,27 @@ function PlaygroundContent() {
         setRecentSimResult(summary);
         void recordExecution({ tool: "playground", language: "verilog", summary, success: sim.success });
       } else if (activeFile.language === "tcl") {
-        try {
-          const resp = await fetch("/api/eda/execute", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "tcl", code: activeFile.code, filename: activeFile.name, jobId }),
-            signal: controller.signal,
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.executedByBackend) {
-              setEngineBadge(`Docker Backend (${data.engine || "tclsh"})`);
-              const out = [...(data.stdout || []), ...(data.stderr || [])];
-              setConsoleLines(out.length ? out : ["Tcl script finished cleanly."]);
-              void recordExecution({ tool: "playground", language: "tcl", summary: `${activeFile.name} on tclsh`, success: Boolean(data.success) });
-              return;
+        if (!edaStatus?.unsafeLangsDisabled) {
+          try {
+            const resp = await fetch("/api/eda/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ language: "tcl", code: activeFile.code, filename: activeFile.name, jobId }),
+              signal: controller.signal,
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (data.executedByBackend) {
+                setEngineBadge(`Docker Backend (${data.engine || "tclsh"})`);
+                const out = [...(data.stdout || []), ...(data.stderr || [])];
+                setConsoleLines(out.length ? out : ["Tcl script finished cleanly."]);
+                void recordExecution({ tool: "playground", language: "tcl", summary: `${activeFile.name} on tclsh`, success: Boolean(data.success) });
+                return;
+              }
             }
+          } catch (err) {
+            if ((err as Error).name === "AbortError") throw err;
           }
-        } catch (err) {
-          if ((err as Error).name === "AbortError") throw err;
         }
 
         const res = runTclSubset(activeFile.code);
@@ -342,25 +346,27 @@ function PlaygroundContent() {
         ]);
         void recordExecution({ tool: "playground", language: "sdc", summary: `${activeFile.name} parsed`, success: res.valid });
       } else if (activeFile.language === "python") {
-        try {
-          const resp = await fetch("/api/eda/execute", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ language: "python", code: activeFile.code, filename: activeFile.name, jobId }),
-            signal: controller.signal,
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.executedByBackend) {
-              setEngineBadge(`Docker Backend (${data.engine || "Python 3"})`);
-              const out = [...(data.stdout || []), ...(data.stderr || [])];
-              setConsoleLines(out.length ? out : ["Python finished cleanly (no stdout)."]);
-              void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} ran cleanly`, success: Boolean(data.success) });
-              return;
+        if (!edaStatus?.unsafeLangsDisabled) {
+          try {
+            const resp = await fetch("/api/eda/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ language: "python", code: activeFile.code, filename: activeFile.name, jobId }),
+              signal: controller.signal,
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (data.executedByBackend) {
+                setEngineBadge(`Docker Backend (${data.engine || "Python 3"})`);
+                const out = [...(data.stdout || []), ...(data.stderr || [])];
+                setConsoleLines(out.length ? out : ["Python finished cleanly (no stdout)."]);
+                void recordExecution({ tool: "playground", language: "python", summary: `${activeFile.name} ran cleanly`, success: Boolean(data.success) });
+                return;
+              }
             }
+          } catch (err) {
+            if ((err as Error).name === "AbortError") throw err;
           }
-        } catch (err) {
-          if ((err as Error).name === "AbortError") throw err;
         }
 
         setEngineBadge("Browser Fallback (Pyodide WASM)");
@@ -394,6 +400,17 @@ function PlaygroundContent() {
           ]);
         }
       } else {
+        if (
+          edaStatus?.unsafeLangsDisabled &&
+          ["c", "cpp", "shell"].includes(activeFile.language)
+        ) {
+          setEngineBadge("Policy Guard");
+          setConsoleLines([
+            `[SECURITY POLICY] Remote execution of '${activeFile.language}' scripts is blocked by strict security policy.`,
+            "Only isolated Verilog, SystemVerilog, VHDL, Validated SDC (/labs/sdc), RTL-to-GDSII (/labs/workflow), Browser Tcl, and Pyodide Python run remotely/safely.",
+          ]);
+          return;
+        }
         const resp = await fetch("/api/eda/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -414,9 +431,10 @@ function PlaygroundContent() {
             success: Boolean(data.success),
           });
         } else {
+          const prefix = resp.status === 401 || resp.status === 403 || data.engine === "Policy Guard" ? "[SECURITY POLICY]" : "[BACKEND REQUIRED]";
           setConsoleLines([
-            `[BACKEND REQUIRED] ${data.message}`,
-            "SiliconLab never simulates C/C++/VHDL/SystemVerilog/Shell outputs. Connect the Docker execution worker.",
+            `${prefix} ${data.message || data.error || "Execution blocked or worker offline."}`,
+            "SiliconLab blocks arbitrary remote C/C++/Shell/Python/Tcl scripts unless authorized and uses Pyodide/browser tools cleanly.",
           ]);
         }
       }
@@ -433,7 +451,7 @@ function PlaygroundContent() {
       abortRef.current = null;
       activeJobIdRef.current = null;
     }
-  }, [activeFile, recordExecution, setRecentSimResult]);
+  }, [activeFile, edaStatus?.requireAuth, edaStatus?.unsafeLangsDisabled, recordExecution, setRecentSimResult, user]);
 
   const handleStop = async () => {
     const jobToKill = activeJobIdRef.current;

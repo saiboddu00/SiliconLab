@@ -14,7 +14,20 @@ import { generateGdsiiBinary } from "@/engines/gdsii";
 import { analyzeNetlistTiming, buildEducationalPhysicalLayout, parseYosysNetlistJson } from "@/engines/yosys-synth";
 import { parseDef, parseOpenStaReport } from "@/engines/def-parser";
 import { hashPassword, verifyPassword, signSessionToken, verifySessionToken } from "@/lib/auth";
-import { authorizeEdaExecution, getEdaBackendUrl } from "@/lib/eda-client";
+import {
+  authorizeEdaExecution,
+  getEdaBackendUrl,
+  getValidWorkerToken,
+  registerJobOwner,
+  verifyJobOwnership,
+} from "@/lib/eda-client";
+import {
+  cancelQueuedJob,
+  claimNextPendingJob,
+  completeQueuedJob,
+  enqueueAndWaitForPollerJob,
+  verifyWorkerBridgeToken,
+} from "@/lib/worker-queue";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 
 describe("Section 29: Engineering & VLSI Accuracy Verification", () => {
@@ -362,22 +375,93 @@ describe("Section 29: Engineering & VLSI Accuracy Verification", () => {
     process.env.EDA_BACKEND_URL = prevUrl;
   });
 
-  it("verifies Phase 7 free-hosting EDA policy gates and Supabase config resolution", async () => {
+  it("verifies Phase 8 fail-closed worker tokens, strict script blocking, ownership & rate gates", async () => {
     const prevUnsafe = process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS;
+    const prevTok = process.env.EDA_BACKEND_TOKEN;
     const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const prevKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-    process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS = "false";
-    const blockedBash = await authorizeEdaExecution("bash");
-    expect(blockedBash.allowed).toBe(false);
-    expect(blockedBash.status).toBe(403);
+    // 1. Fail-closed worker token checks
+    delete process.env.EDA_BACKEND_TOKEN;
+    expect(getValidWorkerToken()).toBeNull();
+    expect(verifyWorkerBridgeToken("anything").valid).toBe(false);
+    expect(verifyWorkerBridgeToken("anything").status).toBe(503);
 
-    const blockedPython = await authorizeEdaExecution("python");
-    expect(blockedPython.allowed).toBe(false);
+    process.env.EDA_BACKEND_TOKEN = "replace-with-strong-random-secret";
+    expect(getValidWorkerToken()).toBeNull();
+    expect(verifyWorkerBridgeToken("replace-with-strong-random-secret").status).toBe(503);
+
+    process.env.EDA_BACKEND_TOKEN = "strong-production-secret-token-987654";
+    expect(getValidWorkerToken()).toBe("strong-production-secret-token-987654");
+    expect(verifyWorkerBridgeToken("wrong").status).toBe(401);
+    expect(verifyWorkerBridgeToken("strong-production-secret-token-987654").valid).toBe(true);
+
+    // 2. Arbitrary remote scripts blocked by default (even when unset)
+    delete process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS;
+    for (const blocked of ["bash", "python", "c", "cpp", "tcl", "opensta", "openroad"]) {
+      const dec = await authorizeEdaExecution(blocked);
+      expect(dec.allowed).toBe(false);
+      expect(dec.status).toBe(403);
+    }
 
     const allowedVerilog = await authorizeEdaExecution("verilog");
     expect(allowedVerilog.allowed).toBe(true);
+    const allowedSdc = await authorizeEdaExecution("validated-sdc");
+    expect(allowedSdc.allowed).toBe(true);
 
+    // 3. Explicit Email Allowlist Fail-Closed Check
+    const prevReqAllow = process.env.EDA_REQUIRE_ALLOWLIST;
+    const prevAllowedEmails = process.env.EDA_ALLOWED_EMAILS;
+    process.env.EDA_REQUIRE_ALLOWLIST = "true";
+    delete process.env.EDA_ALLOWED_EMAILS;
+    const emptyAllowlistDecision = await authorizeEdaExecution("verilog");
+    expect(emptyAllowlistDecision.allowed).toBe(false);
+    expect(emptyAllowlistDecision.status).toBe(403);
+    if (prevReqAllow === undefined) delete process.env.EDA_REQUIRE_ALLOWLIST;
+    else process.env.EDA_REQUIRE_ALLOWLIST = prevReqAllow;
+    if (prevAllowedEmails === undefined) delete process.env.EDA_ALLOWED_EMAILS;
+    else process.env.EDA_ALLOWED_EMAILS = prevAllowedEmails;
+
+    // 4. Outbound Poller Queue Lifecycle + Cross-User Cancellation Ownership
+    registerJobOwner("job_alice_1", "user-alice");
+    expect(verifyJobOwnership("job_alice_1", "user-alice").allowed).toBe(true);
+    expect(verifyJobOwnership("job_alice_1", "user-bob").allowed).toBe(false);
+    expect(cancelQueuedJob("missing", "user-bob").forbidden).toBe(false);
+
+    const jobPromise = enqueueAndWaitForPollerJob({
+      kind: "sdc-sta",
+      userId: "user-alice",
+      payload: { verilog: "module t; endmodule", sdc: "" },
+      jobId: "q_test_alice_1",
+      timeoutMs: 5000,
+    });
+    const claimed = claimNextPendingJob("test-poller");
+    expect(claimed.job?.id).toBe("q_test_alice_1");
+    expect(claimed.job?.userId).toBe("user-alice");
+    expect(cancelQueuedJob("q_test_alice_1", "user-bob").forbidden).toBe(true);
+    completeQueuedJob({ jobId: "q_test_alice_1", status: "completed", result: { success: true } });
+    const completed = await jobPromise;
+    expect(completed.ok).toBe(true);
+    expect(completed.data?.success).toBe(true);
+
+    // Cancel running job propagates to next poller claim
+    const jobPromise2 = enqueueAndWaitForPollerJob({
+      kind: "rtl-to-gdsii",
+      userId: "user-alice",
+      payload: { verilog: "module t; endmodule" },
+      jobId: "q_test_alice_2",
+      timeoutMs: 5000,
+    });
+    const claimed2 = claimNextPendingJob("test-poller");
+    expect(claimed2.job?.id).toBe("q_test_alice_2");
+    const aliceCancel = cancelQueuedJob("q_test_alice_2", "user-alice");
+    expect(aliceCancel.cancelled).toBe(true);
+    const res2 = await jobPromise2;
+    expect(res2.status).toBe(499);
+    const cancelDrain = claimNextPendingJob("test-poller");
+    expect(cancelDrain.cancelJobs.some((c) => c.jobId === "q_test_alice_2")).toBe(true);
+
+    // 5. Supabase config resolution
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co/";
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
     const cfg = getSupabaseConfig();
@@ -385,6 +469,7 @@ describe("Section 29: Engineering & VLSI Accuracy Verification", () => {
     expect(cfg.url).toBe("https://example.supabase.co");
 
     process.env.EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS = prevUnsafe;
+    process.env.EDA_BACKEND_TOKEN = prevTok;
     process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = prevKey;
   });

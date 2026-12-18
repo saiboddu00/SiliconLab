@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeEdaExecution, getEdaBackendUrl, getEdaWorkerHeaders } from "@/lib/eda-client";
+import { authorizeEdaExecution, dispatchToEdaWorker } from "@/lib/eda-client";
 
 export async function POST(req: NextRequest) {
   let body: { language?: string; code?: string; filename?: string; jobId?: string };
@@ -23,34 +23,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const backendUrl = getEdaBackendUrl();
-  if (!backendUrl) {
+  const res = await dispatchToEdaWorker({
+    kind: "execute",
+    userId: authz.userId || "local-guest",
+    authBackend: authz.authBackend,
+    supabase: authz.supabase,
+    auditSummary: `${language}: ${String(body.filename || "design").slice(0, 64)}`,
+    payload: {
+      language,
+      code,
+      filename: body.filename || "design",
+    },
+    jobId: body.jobId,
+    timeoutMs: 25_000,
+    signal: req.signal,
+  });
+
+  if (!res.workerOnline) {
     return NextResponse.json({
       executedByBackend: false,
-      engine: "No External EDA Worker Configured",
-      message: `Isolated execution worker for '${language}' is not connected. Configure EDA_BACKEND_URL to enable sandboxed ${language} execution.`,
+      engine: "EDA Worker Offline",
+      message: res.error || "Docker EDA worker is currently offline.",
     });
   }
 
-  try {
-    const res = await fetch(`${backendUrl}/api/v1/execute`, {
-      method: "POST",
-      headers: getEdaWorkerHeaders(),
-      body: JSON.stringify({
-        language,
-        code,
-        filename: body.filename || "design",
-        ...(body.jobId ? { job_id: String(body.jobId).slice(0, 64) } : {}),
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
-    const data = await res.json();
-    return NextResponse.json({ executedByBackend: true, ...data }, { status: res.status });
-  } catch (err) {
-    return NextResponse.json({
-      executedByBackend: false,
-      engine: "Backend Timeout/Unreachable",
-      message: `EDA backend unreachable: ${err instanceof Error ? err.message : String(err)}`,
-    });
-  }
+  return NextResponse.json(
+    { executedByBackend: res.ok && !res.data?.securityRejected, ...(res.data || { error: res.error }) },
+    { status: res.status }
+  );
 }

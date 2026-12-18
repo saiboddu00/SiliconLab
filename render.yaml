@@ -1,7 +1,8 @@
 services:
   # 100% Free Hosting on Render (Zero Credit Card Required)
   # Supabase Free handles Authentication, PostgreSQL, and Private Chip Storage.
-  # Optional local Docker worker connects via authenticated Cloudflare Tunnel when PC is online.
+  # Optional local PC Docker worker connects via authenticated outbound HTTPS polling
+  # (`docker compose up -d` with SILICONLAB_WEB_URL) — no port 8000 exposure required!
   - type: web
     name: siliconlab-web
     runtime: node
@@ -20,11 +21,11 @@ services:
         generateValue: true
       - key: EDA_REQUIRE_AUTH
         value: "true"
+      - key: EDA_REQUIRE_ALLOWLIST
+        value: "true"
       - key: EDA_ALLOW_PLAYGROUND_UNSAFE_LANGS
         value: "false"
       - key: EDA_ALLOWED_EMAILS
-        sync: false
-      - key: EDA_BACKEND_URL
         sync: false
       - key: EDA_BACKEND_TOKEN
         sync: false

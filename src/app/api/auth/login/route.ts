@@ -17,8 +17,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Email and password required." }, { status: 400 });
   }
 
-  const supaCap = await probeSupabaseCapability();
-  if (supaCap.configured && supaCap.tablesReady) {
+  const useSqliteOnly = process.env.SILICONLAB_AUTH_BACKEND === "sqlite";
+  const supaCap = useSqliteOnly ? null : await probeSupabaseCapability();
+  if (supaCap && supaCap.configured && supaCap.tablesReady) {
     const supabase = await createServerSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
